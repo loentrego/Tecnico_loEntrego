@@ -334,7 +334,7 @@ CREATE TRIGGER t_solicitudes_act BEFORE UPDATE ON solicitudes_comercio FOR EACH 
 CREATE TABLE enlaces_registro (
   id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   token         text NOT NULL UNIQUE DEFAULT translate(encode(gen_random_bytes(18), 'base64'), '+/=', '-_'),
-  rol           rol_usuario NOT NULL CHECK (rol IN ('comercio', 'repartidor')),
+  rol           rol_usuario NOT NULL CHECK (rol IN ('comercio', 'repartidor', 'admin')),   -- admin: solo lo genera la cuenta de sistema
   nota          text,
   vence         timestamptz NOT NULL DEFAULT now() + interval '24 hours',   -- el panel los da por 24 h
   revocado_en   timestamptz,
@@ -368,7 +368,8 @@ CREATE TABLE mantenimientos (
   CHECK (regreso IS NULL OR regreso > inicio)
 );
 
--- Ajustes generales (valor por entrega al repartidor, horario, correo de contacto…)
+-- Ajustes generales: pagos al repartidor, horario, y los correos, teléfonos y redes que muestra la web
+-- (se editan en el panel de sistema → Contacto y redes)
 CREATE TABLE ajustes (
   clave         text PRIMARY KEY,
   valor         jsonb NOT NULL,

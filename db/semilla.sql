@@ -23,7 +23,9 @@ INSERT INTO ajustes (clave, valor, descripcion) VALUES
   ('pago_entrega',       '5000',                     'Pago al repartidor por pedido entregado (COP)'),
   ('pago_recogida',      '3000',                     'Pago al repartidor por pedido recogido y no entregado (COP)'),
   ('horario_operacion',  '{"desde":"07:00","hasta":"19:00","dias":[1,2,3,4,5,6]}', 'Horario de recogidas y entregas'),
-  ('correo_contacto',    '"contacto@loentrego.com"', 'Correo de contacto');
+  ('correos',   '{"ventas":"ventas@loentrego.com","soporte":"soporte@loentrego.com","tecnologia":"dev@loentrego.com","general":"contacto@loentrego.com"}', 'Correos de la página de Contacto'),
+  ('telefonos', '{"general":null,"ventas":null}', 'Teléfonos de contacto (por ahora sin número)'),
+  ('redes',     '{"instagram":"https://instagram.com/loentrego","facebook":"https://facebook.com/loentrego"}', 'Redes sociales');
 
 -- Usuarios de prueba (los mismos de la demo). ¡Cambiar las claves en producción!
 INSERT INTO usuarios (rol, usuario, clave_hash, nombre, celular) VALUES

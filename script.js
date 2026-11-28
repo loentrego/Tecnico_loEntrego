@@ -41,7 +41,7 @@
     archivos: 'Ficha de cada archivo guardado en el almacenamiento de objetos.',
     estado_canales: 'Lo que muestra la página de mantenimiento para cada canal.',
     mantenimientos: 'Ventanas de mantenimiento con su hora estimada de regreso.',
-    ajustes: 'Valores generales: pago por entrega, horario, correo de contacto.',
+    ajustes: 'Valores generales: pago al repartidor por entrega y por recogida, horario, y los correos, teléfonos y redes de la web (se editan en el panel de sistema).',
     auditoria: 'Quién cambió qué, con el antes y el después.',
   };
 
