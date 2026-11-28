@@ -16,7 +16,7 @@
     { id: 'pedidos', nombre: 'Pedidos', color: '#B5DB2E', tablas: ['pedidos', 'pedido_eventos', 'evidencias'], txt: 'El centro: cada pedido, su historial y cómo terminó.' },
     { id: 'dinero', nombre: 'Dinero', color: '#FF8A1F', tablas: ['liquidaciones_comercio', 'liquidaciones_repartidor'], txt: 'Liquidación de comercios (cobrado menos envíos) y de repartidores (cobrado menos su pago). Cada pedido guarda en qué liquidación entró.' },
     { id: 'captacion', nombre: 'Captación', color: '#C3B9FF', tablas: ['solicitudes_comercio'], txt: 'Lo que llega del formulario Únete de la web (el único formulario de la web). Los repartidores no se postulan: se habla con ellos y se les envía el enlace.' },
-    { id: 'sistema', nombre: 'Sistema', color: '#5D5889', tablas: ['enlaces_registro', 'asignaciones', 'auditoria', 'estado_canales', 'mantenimientos', 'ajustes'], txt: 'Registros del sistema: enlaces creados (y qué cuenta se creó con cada uno), intercambios de repartidor (asignaciones), auditoría, archivos, mantenimiento y ajustes.' },
+    { id: 'sistema', nombre: 'Sistema', color: '#5D5889', tablas: ['enlaces_registro', 'asignaciones', 'auditoria', 'estado_canales', 'mantenimientos', 'ajustes'], txt: 'Registros del sistema: enlaces creados (y qué cuenta se creó con cada uno), intercambios de repartidor (asignaciones), auditoría, mantenimiento y ajustes.' },
   ];
   const areaDe = {};
   AREAS.forEach((a) => a.tablas.forEach((t) => (areaDe[t] = a)));
