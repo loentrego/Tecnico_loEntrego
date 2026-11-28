@@ -16,7 +16,7 @@
     { id: 'pedidos', nombre: 'Pedidos', color: '#B5DB2E', tablas: ['pedidos', 'pedido_eventos', 'evidencias'], txt: 'El centro: cada pedido, su historial y cómo terminó.' },
     { id: 'dinero', nombre: 'Dinero', color: '#FF8A1F', tablas: ['liquidaciones_comercio', 'liquidaciones_repartidor'], txt: 'Liquidación de comercios (cobrado menos envíos) y de repartidores (cobrado menos su pago). Cada pedido guarda en qué liquidación entró.' },
     { id: 'captacion', nombre: 'Captación', color: '#C3B9FF', tablas: ['solicitudes_comercio'], txt: 'Lo que llega del formulario Únete de la web (el único formulario de la web). Los repartidores no se postulan: se habla con ellos y se les envía el enlace.' },
-    { id: 'sistema', nombre: 'Sistema', color: '#5D5889', tablas: ['enlaces_registro', 'asignaciones', 'auditoria', 'archivos', 'estado_canales', 'mantenimientos', 'ajustes'], txt: 'Registros del sistema: enlaces creados (y qué cuenta se creó con cada uno), intercambios de repartidor (asignaciones), auditoría, archivos, mantenimiento y ajustes.' },
+    { id: 'sistema', nombre: 'Sistema', color: '#5D5889', tablas: ['enlaces_registro', 'asignaciones', 'auditoria', 'estado_canales', 'mantenimientos', 'ajustes'], txt: 'Registros del sistema: enlaces creados (y qué cuenta se creó con cada uno), intercambios de repartidor (asignaciones), auditoría, archivos, mantenimiento y ajustes.' },
   ];
   const areaDe = {};
   AREAS.forEach((a) => a.tablas.forEach((t) => (areaDe[t] = a)));
@@ -33,12 +33,11 @@
     pedidos: 'Cada envío: destinatario, dirección, cobro contraentrega, tarifa, repartidor (la zona va implícita en él), estado y en qué liquidaciones entró.',
     pedido_eventos: 'Cada cambio de estado del pedido: quién, cuándo y, si no se entregó, el motivo. Registrar un evento es la forma de cambiar el estado (la base valida el paso).',
     asignaciones: 'Dato auxiliar: cada cambio de repartidor del pedido: quién lo tenía, a quién pasó, la hora y quién lo hizo. Se llena sola.',
-    evidencias: 'Fotos y firmas de la entrega o del intento.',
+    evidencias: 'Foto o firma de la entrega (o de la fachada si no se pudo entregar), con la ficha de la imagen: dónde está guardada, formato y tamaño. Son los únicos archivos por ahora.',
     liquidaciones_comercio: 'Lo que se le entrega a un comercio: lo cobrado contraentrega de sus pedidos entregados menos los envíos. Negativo = el comercio debe.',
     liquidaciones_repartidor: 'La cuenta de un repartidor: pedidos entregados ($5.000 c/u) y recogidos sin entregar ($3.000 c/u), el efectivo que cobró, lo que debe entregar y lo que entregó.',
     solicitudes_comercio: 'Formulario "Únete" de la web. Se sigue hasta que se convierte en comercio.',
     enlaces_registro: 'Enlaces que genera el panel para registrar a un comercio o repartidor. Sirven una vez y vencen en 24 h; usado_por dice qué cuenta se creó con él.',
-    archivos: 'Ficha de cada archivo guardado en el almacenamiento de objetos.',
     estado_canales: 'Lo que muestra la página de mantenimiento para cada canal.',
     mantenimientos: 'Ventanas de mantenimiento con su hora estimada de regreso.',
     ajustes: 'Valores generales: pago al repartidor por entrega y por recogida, horario, y los correos, teléfonos y redes de la web (se editan en el panel de sistema).',

@@ -431,7 +431,7 @@ window.ENTRADAS = (() => {
               cuando: 'Al tomar la foto. Va como multipart/form-data, no JSON.',
               envia: [['archivo', 'archivo', true, 'foto.jpg', 'multipart'], ['tipo', 'texto', true, 'foto_entrega', 'foto_entrega · firma · foto_fachada']],
               recibe: [['id', 'uuid', true, '91ab…', ''], ['url', 'texto', true, 'https://…/evidencias/91ab.jpg', 'Enlace firmado, 1 hora']],
-              tablas: 'archivos, evidencias', errores: [['413', 'Archivo de más de 8 MB']],
+              tablas: 'evidencias', errores: [['413', 'Imagen de más de 8 MB'], ['415', 'Solo JPG, PNG o WebP']],
             },
           ],
         },

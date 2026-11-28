@@ -61,21 +61,7 @@ CREATE FUNCTION tocar_actualizado() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN NEW.actualizado := now(); RETURN NEW; END $$;
 
 -- =====================================================================
---  1. ARCHIVOS (fotos de evidencia)
---     El binario vive en el almacenamiento de objetos; aquí solo la ficha.
--- =====================================================================
-CREATE TABLE archivos (
-  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  llave         text NOT NULL UNIQUE,               -- ruta en el almacenamiento (p. ej. evidencias/2026/11/…jpg)
-  tipo_mime     text NOT NULL,
-  bytes         bigint NOT NULL CHECK (bytes >= 0),
-  sha256        text,
-  subido_por    uuid,                               -- FK a usuarios (se agrega abajo)
-  creado        timestamptz NOT NULL DEFAULT now()
-);
-
--- =====================================================================
---  2. USUARIOS Y ACCESO
+--  1. USUARIOS Y ACCESO
 -- =====================================================================
 CREATE TABLE usuarios (
   id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -100,7 +86,6 @@ BEGIN
   UPDATE usuarios SET actualizado = now() WHERE id = (to_jsonb(NEW) ->> TG_ARGV[0])::uuid;
   RETURN NULL;
 END $$;
-ALTER TABLE archivos ADD CONSTRAINT archivos_subido_por_fk FOREIGN KEY (subido_por) REFERENCES usuarios(id);
 
 -- Sesiones: un registro por dispositivo con su token de refresco (se guarda el hash, nunca el token)
 CREATE TABLE sesiones (
@@ -126,7 +111,7 @@ CREATE TABLE intentos_ingreso (
 CREATE INDEX intentos_ingreso_idx ON intentos_ingreso (usuario, ocurrido DESC);
 
 -- =====================================================================
---  3. TERRITORIO (PostGIS)
+--  2. TERRITORIO (PostGIS)
 -- =====================================================================
 -- Áreas de cobertura: cada lugar donde opera LoEntrego (hoy Bogotá, Funza y Soacha).
 -- Para crecer a otra ciudad o municipio se agrega una fila. La tarifa es la de hoy:
@@ -142,7 +127,7 @@ CREATE TABLE areas (
 CREATE INDEX areas_contorno_idx ON areas USING gist (contorno);
 
 -- =====================================================================
---  4. REPARTIDORES
+--  3. REPARTIDORES
 -- =====================================================================
 CREATE TABLE repartidores (
   usuario_id        uuid PRIMARY KEY REFERENCES usuarios(id),   -- 1 a 1 con su usuario
@@ -155,7 +140,7 @@ CREATE TABLE repartidores (
 CREATE TRIGGER t_repartidores_act AFTER UPDATE ON repartidores FOR EACH ROW EXECUTE FUNCTION tocar_usuario('usuario_id');
 
 -- =====================================================================
---  5. ZONAS (editables en el panel: Mapa → Zonas de reparto)
+--  4. ZONAS (editables en el panel: Mapa → Zonas de reparto)
 -- =====================================================================
 -- Cada zona tiene un solo repartidor (un repartidor puede tener varias zonas).
 -- El contorno es un polígono PostGIS: todos sus puntos van en una sola columna;
@@ -176,7 +161,7 @@ CREATE INDEX zonas_repartidor_idx ON zonas (repartidor_id) WHERE archivado_en IS
 CREATE TRIGGER t_zonas_act BEFORE UPDATE ON zonas FOR EACH ROW EXECUTE FUNCTION tocar_actualizado();
 
 -- =====================================================================
---  6. COMERCIOS
+--  5. COMERCIOS
 -- =====================================================================
 CREATE TABLE comercios (
   id                uuid PRIMARY KEY REFERENCES usuarios(id),   -- el mismo id de su cuenta de acceso (une las dos tablas); no se guarda dueño ni responsable
@@ -189,7 +174,7 @@ CREATE TABLE comercios (
 CREATE TRIGGER t_comercios_act AFTER UPDATE ON comercios FOR EACH ROW EXECUTE FUNCTION tocar_usuario('id');
 
 -- =====================================================================
---  7. PEDIDOS (el corazón)
+--  6. PEDIDOS (el corazón)
 -- =====================================================================
 CREATE SEQUENCE pedidos_codigo_seq START 1001;
 
@@ -253,16 +238,22 @@ CREATE TABLE asignaciones (
 CREATE INDEX asignaciones_idx ON asignaciones (pedido_id, ocurrido);
 
 -- Evidencias de entrega (foto, firma) o de no entrega
+-- Evidencia de la entrega: foto o firma (los únicos archivos que maneja LoEntrego por ahora).
+-- La imagen vive en el almacenamiento de objetos; aquí va su ficha.
 CREATE TABLE evidencias (
   id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   pedido_id   uuid NOT NULL REFERENCES pedidos(id) ON DELETE CASCADE,
-  tipo        text NOT NULL CHECK (tipo IN ('foto_entrega', 'firma', 'foto_fachada', 'comprobante_pago')),
-  archivo_id  uuid NOT NULL REFERENCES archivos(id),
+  tipo        text NOT NULL CHECK (tipo IN ('foto_entrega', 'firma', 'foto_fachada')),
+  llave       text NOT NULL UNIQUE,                 -- ruta en el almacenamiento (p. ej. evidencias/2026/11/91ab.jpg)
+  tipo_mime   text NOT NULL CHECK (tipo_mime IN ('image/jpeg', 'image/png', 'image/webp')),
+  bytes       int NOT NULL CHECK (bytes BETWEEN 1 AND 8388608),   -- máximo 8 MB
+  subido_por  uuid REFERENCES usuarios(id),         -- el repartidor que la tomó
   creado      timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX evidencias_pedido_idx ON evidencias (pedido_id);
 
 -- =====================================================================
---  8. DINERO: liquidación de comercios y de repartidores (panel admin → Liquidación)
+--  7. DINERO: liquidación de comercios y de repartidores (panel admin → Liquidación)
 --  Cada liquidación toma los pedidos cerrados que aún no se han liquidado. El pedido
 --  guarda en qué liquidación entró (así nunca entra en dos). Los totales son la foto
 --  del momento en que se liquidó: no cambian si después se corrige un pedido.
@@ -308,7 +299,7 @@ CREATE INDEX pedidos_sin_liquidar_com_idx ON pedidos (comercio_id) WHERE liquida
 CREATE INDEX pedidos_sin_liquidar_rep_idx ON pedidos (repartidor_id) WHERE liquidacion_repartidor_id IS NULL AND estado IN ('entregado', 'no_entregado');
 
 -- =====================================================================
---  9. CAPTACIÓN (web y enlaces del panel)
+--  8. CAPTACIÓN (web y enlaces del panel)
 -- =====================================================================
 
 -- Formulario "Únete" de la web (comercio, ubicación, celular, pedidos diarios, mensaje)
@@ -344,7 +335,7 @@ CREATE TABLE enlaces_registro (
 );
 
 -- =====================================================================
---  10. SISTEMA: estado de canales (página de mantenimiento), ajustes y auditoría
+--  9. SISTEMA: estado de canales (página de mantenimiento), ajustes y auditoría
 -- =====================================================================
 
 -- Lo que muestra la página de mantenimiento (ESTADO en frontend-maintenance/Script.js)
@@ -393,7 +384,7 @@ CREATE TABLE auditoria (
 CREATE INDEX auditoria_registro_idx ON auditoria (tabla, registro_id, ocurrido DESC);
 
 -- =====================================================================
---  11. FUNCIONES DE TERRITORIO Y AUTOASIGNACIÓN
+--  10. FUNCIONES DE TERRITORIO Y AUTOASIGNACIÓN
 -- =====================================================================
 
 -- Zona para un punto: la que lo contiene o, si cae en un hueco, la más cercana.
@@ -499,7 +490,7 @@ END $$;
 CREATE TRIGGER t_pedidos_estado BEFORE UPDATE OF estado ON pedidos FOR EACH ROW EXECUTE FUNCTION pedido_solo_por_evento();
 
 -- =====================================================================
---  12. VISTAS PARA EL PANEL (Resumen, Comercios, Repartidores, Mapa)
+--  11. VISTAS PARA EL PANEL (Resumen, Comercios, Repartidores, Mapa)
 -- =====================================================================
 
 -- Resumen por día
@@ -558,7 +549,7 @@ LEFT JOIN LATERAL (
 GROUP BY r.usuario_id, u.nombre, d.promedio;
 
 -- =====================================================================
---  13. MÉTRICAS (se calculan en vivo desde los pedidos: no hay tablas de métricas)
+--  12. MÉTRICAS (se calculan en vivo desde los pedidos: no hay tablas de métricas)
 --  Los pedidos ya son el historial. Cada periodo es una fecha "desde" en hora de Bogotá.
 --  Si algún día hiciera falta más velocidad: una vista materializada por día que arma Postgres.
 -- =====================================================================
