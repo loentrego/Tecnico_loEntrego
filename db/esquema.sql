@@ -371,11 +371,12 @@ CREATE TABLE mantenimientos (
 -- Ajustes generales: pagos al repartidor, horario, y los correos, teléfonos y redes que muestra la web
 -- (se editan en el panel de sistema → Contacto y redes)
 CREATE TABLE ajustes (
-  clave         text PRIMARY KEY,
-  valor         jsonb NOT NULL,
-  descripcion   text,
-  actualizado   timestamptz NOT NULL DEFAULT now()
+  clave         text PRIMARY KEY,                  -- 'correos', 'telefonos', 'redes', 'pago_entrega'…
+  valor         jsonb NOT NULL,                    -- lo que se edita en el panel de sistema
+  descripcion   text,                              -- nota fija para quien lee la base; el panel no la toca
+  actualizado   timestamptz NOT NULL DEFAULT now() -- se marca sola en cada cambio
 );
+CREATE TRIGGER t_ajustes_act BEFORE UPDATE ON ajustes FOR EACH ROW EXECUTE FUNCTION tocar_actualizado();
 
 -- Auditoría: quién cambió qué (la llena el backend o triggers)
 CREATE TABLE auditoria (
