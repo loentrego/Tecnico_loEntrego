@@ -30,7 +30,7 @@
     zonas: 'Las zonas que se dibujan en el panel, cada una con un solo repartidor. El contorno es un polígono PostGIS en una sola columna (se envía y se recibe como GeoJSON).',
     comercios: 'Comercios, ecommerce y entidades públicas que envían con LoEntrego, con su cuenta para liquidar.',
     repartidores: 'Datos del repartidor: cédula de ciudadanía (solo el número, no se valida por sistema), prefijo de sus guías y su contador, estado y contacto de emergencia. Empieza el día que se registra (usuarios.creado): el admin ya habló con él antes de enviarle el enlace.',
-    pedidos: 'Cada envío: destinatario, dirección, repartidor (la zona va implícita en él), cobro contraentrega, tarifa, repartidor y estado.',
+    pedidos: 'Cada envío: destinatario, dirección, cobro contraentrega, tarifa, repartidor (la zona va implícita en él), estado y en qué liquidaciones entró.',
     pedido_eventos: 'Cada cambio de estado del pedido: quién, cuándo y, si no se entregó, el motivo. Registrar un evento es la forma de cambiar el estado (la base valida el paso).',
     asignaciones: 'Dato auxiliar: cada cambio de repartidor del pedido: quién lo tenía, a quién pasó, la hora y quién lo hizo. Se llena sola.',
     evidencias: 'Fotos y firmas de la entrega o del intento.',

@@ -212,7 +212,7 @@ a.k.fk:hover { background: var(--move); color: #fff; }
 .tbl header span { font-size: 0.75rem; font-weight: 600; color: rgba(255, 255, 255, 0.8); }
 .area[style*="#B5DB2E"] .tbl h4, .area[style*="#B5DB2E"] .tbl header span, .area[style*="#C3B9FF"] .tbl h4, .area[style*="#C3B9FF"] .tbl header span { color: var(--tinta); }
 .tbl-d { padding: 0.65rem 1rem; font-size: 0.8125rem; line-height: 1.5; color: var(--muted); border-bottom: 1px solid var(--line); background: var(--surface); }
-.tbl ul { list-style: none; display: grid; grid-template-columns: max-content minmax(0, 1fr) auto; }   /* columnas alineadas dentro de cada tabla */
+.tbl ul { list-style: none; display: grid; grid-template-columns: minmax(0, max-content) minmax(10ch, 1fr) minmax(0, max-content); }   /* columnas alineadas dentro de cada tabla */
 .tbl li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; gap: 0.5rem; padding: 0.35rem 1rem; border-bottom: 1px solid #F0EEF8; font-size: 0.8125rem; }
 .tbl li:last-child { border-bottom: none; }
 .tbl li.hit { background: #F4FADF; }
@@ -277,7 +277,7 @@ a.k.fk:hover { background: var(--move); color: #fff; }
   .dominios { grid-template-columns: 1fr 1fr; }
   .nucleo { grid-template-columns: 1fr; grid-template-areas: "ped" "com" "usu" "rep" "ter" "his" "din"; gap: 0.75rem; }
   .n-lineas { display: none; }
-  .tbl ul { grid-template-columns: max-content minmax(0, 1fr); }
+  .tbl ul { grid-template-columns: minmax(0, max-content) minmax(10ch, 1fr); }
   .tbl li .keys:empty { display: none; }
   .tbl li .keys { grid-column: 1 / -1; justify-content: flex-start; }
 }
@@ -442,3 +442,8 @@ a.k.fk:hover { background: var(--move); color: #fff; }
   .gh-flecha span { left: 12px; bottom: auto; top: 50%; translate: 0 -50%; }
   .gh-lado { margin-top: 0.25rem; }
 }
+
+/* Etiquetas largas (→ liquidaciones_repartidor) se recortan en vez de comerse la columna del tipo */
+.keys { min-width: 0; }
+.k.fk { max-width: 100%; overflow: hidden; text-overflow: ellipsis; display: inline-block; }
+.tbl .col { overflow-wrap: anywhere; }
