@@ -932,8 +932,8 @@ window.ENTRADAS = (() => {
   const EXTRA = [
     ['GET', '/api/salud', 'Monitoreo', 'Responde si la API y la base están arriba.', '—'],
     ['POST', '/api/refrescar', 'AppWeb · Panel', 'Cambia el token de refresco por uno nuevo cuando el de acceso vence.', 'sesiones'],
-    ['POST', '/api/admin/cierres', 'Admin', 'Registra lo que entregó el repartidor al cerrar caja.', 'cierres_caja'],
-    ['POST', '/api/admin/liquidaciones', 'Admin', 'Arma, aprueba y marca como pagada una liquidación.', 'liquidaciones, liquidacion_pedidos'],
+    ['POST', '/api/admin/liquidaciones/comercios', 'Admin', 'Liquida los pedidos entregados pendientes de un comercio y luego la marca como pagada.', 'liquidaciones_comercio, pedidos'],
+    ['POST', '/api/admin/liquidaciones/repartidores', 'Admin', 'Liquida los pedidos cerrados de un repartidor con lo que entregó.', 'liquidaciones_repartidor, pedidos'],
     ['PUT', '/api/admin/canales', 'Admin', 'Cambia lo que muestra la página de mantenimiento.', 'estado_canales, mantenimientos'],
   ];
 

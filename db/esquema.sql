@@ -49,7 +49,6 @@ CREATE TYPE estado_usuario AS ENUM ('activo', 'pausado', 'retirado');
 
 CREATE TYPE estado_solicitud AS ENUM ('nueva', 'contactada', 'convertida', 'descartada');
 CREATE TYPE estado_liquidacion AS ENUM ('borrador', 'aprobada', 'pagada', 'anulada');
-CREATE TYPE estado_cierre AS ENUM ('abierto', 'cuadrado', 'con_diferencia');
 CREATE TYPE estado_canal AS ENUM ('ok', 'warn', 'fail');   -- igual que la página de mantenimiento
 
 -- =====================================================================
@@ -263,63 +262,50 @@ CREATE TABLE evidencias (
 );
 
 -- =====================================================================
---  8. DINERO: recaudo contraentrega, cierres de caja y liquidaciones
+--  8. DINERO: liquidación de comercios y de repartidores (panel admin → Liquidación)
+--  Cada liquidación toma los pedidos cerrados que aún no se han liquidado. El pedido
+--  guarda en qué liquidación entró (así nunca entra en dos). Los totales son la foto
+--  del momento en que se liquidó: no cambian si después se corrige un pedido.
 -- =====================================================================
 
--- Cierre de caja diario del repartidor: lo que cobró vs. lo que entregó a LoEntrego
-CREATE TABLE cierres_caja (
-  id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  repartidor_id     uuid NOT NULL REFERENCES repartidores(usuario_id),
-  fecha             date NOT NULL,
-  esperado          bigint NOT NULL DEFAULT 0,      -- suma de cobros de pedidos entregados
-  recibido          bigint,                         -- lo que efectivamente entregó
-  diferencia        bigint GENERATED ALWAYS AS (coalesce(recibido, 0) - esperado) STORED,
-  estado            estado_cierre NOT NULL DEFAULT 'abierto',
-  recibido_por      uuid REFERENCES usuarios(id),
-  creado            timestamptz NOT NULL DEFAULT now(),
-  UNIQUE (repartidor_id, fecha)
-);
-
--- Liquidación al comercio: recaudos de sus pedidos menos tarifas de envío
-CREATE TABLE liquidaciones (
+-- Comercio: lo cobrado contraentrega menos las tarifas de envío
+CREATE TABLE liquidaciones_comercio (
   id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   comercio_id     uuid NOT NULL REFERENCES comercios(id),
-  periodo_inicio  date NOT NULL,
-  periodo_fin     date NOT NULL,
   total_recaudo   bigint NOT NULL DEFAULT 0,
   total_tarifas   bigint NOT NULL DEFAULT 0,
   neto            bigint GENERATED ALWAYS AS (total_recaudo - total_tarifas) STORED,  -- negativo = el comercio debe
-  estado          estado_liquidacion NOT NULL DEFAULT 'borrador',
-  aprobada_por    uuid REFERENCES usuarios(id),
+  estado          estado_liquidacion NOT NULL DEFAULT 'aprobada',                      -- aprobada (por pagar) → pagada
+  hecha_por       uuid REFERENCES usuarios(id),
   pagada_en       timestamptz,
-  creado          timestamptz NOT NULL DEFAULT now(),
-  CHECK (periodo_fin >= periodo_inicio)
+  creado          timestamptz NOT NULL DEFAULT now()
 );
 
--- Qué pedidos entran en cada liquidación (un pedido se liquida una sola vez)
-CREATE TABLE liquidacion_pedidos (
-  liquidacion_id  uuid NOT NULL REFERENCES liquidaciones(id) ON DELETE CASCADE,
-  pedido_id       uuid NOT NULL UNIQUE REFERENCES pedidos(id),
-  recaudo         bigint NOT NULL,
-  tarifa          bigint NOT NULL,
-  PRIMARY KEY (liquidacion_id, pedido_id)
-);
-
--- Pago al repartidor por periodo
-CREATE TABLE pagos_repartidor (
+-- Repartidor: cuántos pedidos tuvo, el efectivo que cobró y lo que se le paga por hacerlos.
+-- Lo que debe entregar es lo cobrado menos su pago; recibido es lo que realmente entregó.
+CREATE TABLE liquidaciones_repartidor (
   id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   repartidor_id   uuid NOT NULL REFERENCES repartidores(usuario_id),
-  periodo_inicio  date NOT NULL,
-  periodo_fin     date NOT NULL,
-  entregas        int NOT NULL DEFAULT 0,
-  valor_por_entrega bigint NOT NULL,
-  ajustes         bigint NOT NULL DEFAULT 0,       -- bonos (+) o descuentos por diferencias de caja (−)
-  total           bigint GENERATED ALWAYS AS (entregas * valor_por_entrega + ajustes) STORED,
-  estado          estado_liquidacion NOT NULL DEFAULT 'borrador',
-  pagado_en       timestamptz,
-  creado          timestamptz NOT NULL DEFAULT now(),
-  CHECK (periodo_fin >= periodo_inicio)
+  entregados      int NOT NULL DEFAULT 0,
+  recogidos       int NOT NULL DEFAULT 0,           -- recogidos que no se pudieron entregar
+  pago_entrega    bigint NOT NULL DEFAULT 5000,     -- por pedido entregado
+  pago_recogida   bigint NOT NULL DEFAULT 3000,     -- por pedido recogido y no entregado
+  cobrado         bigint NOT NULL DEFAULT 0,        -- efectivo contraentrega de sus entregas
+  pago            bigint GENERATED ALWAYS AS (entregados * pago_entrega + recogidos * pago_recogida) STORED,
+  neto            bigint GENERATED ALWAYS AS (cobrado - entregados * pago_entrega - recogidos * pago_recogida) STORED,  -- lo que debe entregar (negativo = se le paga)
+  recibido        bigint,                           -- lo que entregó (vacío = exacto)
+  estado          estado_liquidacion NOT NULL DEFAULT 'pagada',
+  hecha_por       uuid REFERENCES usuarios(id),
+  pagada_en       timestamptz,
+  creado          timestamptz NOT NULL DEFAULT now()
 );
+
+-- En qué liquidación entró cada pedido
+ALTER TABLE pedidos
+  ADD COLUMN liquidacion_comercio_id   uuid REFERENCES liquidaciones_comercio(id),
+  ADD COLUMN liquidacion_repartidor_id uuid REFERENCES liquidaciones_repartidor(id);
+CREATE INDEX pedidos_sin_liquidar_com_idx ON pedidos (comercio_id) WHERE liquidacion_comercio_id IS NULL AND estado = 'entregado';
+CREATE INDEX pedidos_sin_liquidar_rep_idx ON pedidos (repartidor_id) WHERE liquidacion_repartidor_id IS NULL AND estado IN ('entregado', 'no_entregado');
 
 -- =====================================================================
 --  9. CAPTACIÓN (web y enlaces del panel)

@@ -20,7 +20,8 @@ INSERT INTO estado_canales (canal, estado, texto, orden) VALUES
   ('Atención',      'ok', 'Correo activo', 4);
 
 INSERT INTO ajustes (clave, valor, descripcion) VALUES
-  ('valor_por_entrega',  '4500',                     'Pago al repartidor por entrega (COP)'),
+  ('pago_entrega',       '5000',                     'Pago al repartidor por pedido entregado (COP)'),
+  ('pago_recogida',      '3000',                     'Pago al repartidor por pedido recogido y no entregado (COP)'),
   ('horario_operacion',  '{"desde":"07:00","hasta":"19:00","dias":[1,2,3,4,5,6]}', 'Horario de recogidas y entregas'),
   ('correo_contacto',    '"contacto@loentrego.com"', 'Correo de contacto');
 
