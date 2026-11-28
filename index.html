@@ -212,7 +212,7 @@ curl -I https://app.loentrego.com/api/salud</code></pre>
         <article class="svc"><span class="svc-tag">Dominio y DNS</span><h4>Namecheap</h4><p>Dominio <code>loentrego.com</code>. Registros A de <code>@</code>, <code>www</code>, <code>app</code> y <code>admin</code> → IP del VPS, y MX, SPF, DKIM y DMARC del correo.</p><small>Variable: —</small></article>
         <article class="svc"><span class="svc-tag">Código y despliegue</span><h4>GitHub</h4><p>Organiza el código de los 5 repositorios. Con cada push a <code>main</code>, GitHub Actions copia los archivos al VPS. GitHub Pages solo publica el mockup con datos ficticios.</p><small>Secretos: <code>VPS_HOST</code> · <code>VPS_SSH_KEY</code> · <code>VPS_KNOWN</code></small></article>
         <article class="svc"><span class="svc-tag">Direcciones</span><h4>Google Maps Geocoding API</h4><p>Convierte "Calle 72 #10-34" en coordenadas para asignar la zona. Lee bien la nomenclatura colombiana.</p><small><code>GOOGLE_MAPS_KEY</code> · alternativa: Nominatim (OSM)</small></article>
-        <article class="svc"><span class="svc-tag">Archivos</span><h4>Cloudflare R2 o Backblaze B2</h4><p>Fotos de evidencia, documentos de repartidores, soportes de pago y los respaldos cifrados de la base.</p><small><code>S3_ENDPOINT</code> · <code>S3_KEY</code> · <code>S3_SECRET</code></small></article>
+        <article class="svc"><span class="svc-tag">Archivos</span><h4>Cloudflare R2 o Backblaze B2</h4><p>Fotos de evidencia de las entregas y los respaldos cifrados de la base.</p><small><code>S3_ENDPOINT</code> · <code>S3_KEY</code> · <code>S3_SECRET</code></small></article>
       </div>
 
       <h3 class="h3">Recomendados</h3>
@@ -413,7 +413,7 @@ curl -I https://app.loentrego.com/api/salud</code></pre>
   <span>© 2026 LoEntrego · Documentación técnica · Uso interno</span>
 </footer>
 
-<script src="datos/esquema.js?v=28"></script>
+<script src="datos/esquema.js?v=29"></script>
 <script src="datos/entradas.js?v=30"></script>
 <script src="script.js?v=29"></script>
 </body>

@@ -62,7 +62,7 @@ CREATE FUNCTION tocar_actualizado() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN NEW.actualizado := now(); RETURN NEW; END $$;
 
 -- =====================================================================
---  1. ARCHIVOS (fotos de evidencia, documentos, soportes de pago)
+--  1. ARCHIVOS (fotos de evidencia)
 --     El binario vive en el almacenamiento de objetos; aquí solo la ficha.
 -- =====================================================================
 CREATE TABLE archivos (
@@ -276,7 +276,6 @@ CREATE TABLE cierres_caja (
   diferencia        bigint GENERATED ALWAYS AS (coalesce(recibido, 0) - esperado) STORED,
   estado            estado_cierre NOT NULL DEFAULT 'abierto',
   recibido_por      uuid REFERENCES usuarios(id),
-  soporte_id        uuid REFERENCES archivos(id),
   creado            timestamptz NOT NULL DEFAULT now(),
   UNIQUE (repartidor_id, fecha)
 );
@@ -293,7 +292,6 @@ CREATE TABLE liquidaciones (
   estado          estado_liquidacion NOT NULL DEFAULT 'borrador',
   aprobada_por    uuid REFERENCES usuarios(id),
   pagada_en       timestamptz,
-  soporte_id      uuid REFERENCES archivos(id),
   creado          timestamptz NOT NULL DEFAULT now(),
   CHECK (periodo_fin >= periodo_inicio)
 );
@@ -319,7 +317,6 @@ CREATE TABLE pagos_repartidor (
   total           bigint GENERATED ALWAYS AS (entregas * valor_por_entrega + ajustes) STORED,
   estado          estado_liquidacion NOT NULL DEFAULT 'borrador',
   pagado_en       timestamptz,
-  soporte_id      uuid REFERENCES archivos(id),
   creado          timestamptz NOT NULL DEFAULT now(),
   CHECK (periodo_fin >= periodo_inicio)
 );
