@@ -3,7 +3,8 @@
 #  LoEntrego · Instalación del VPS (Bluehost · Ubuntu 22.04 o 24.04 LTS, sin cPanel)
 #  Antes, en Namecheap (Advanced DNS), 4 registros A → IP del VPS: @, www, app, admin.
 #  Uso (como root, en un servidor recién creado, con la carpeta vps/ completa):
-#     DOMINIO=loentrego.com CORREO=contacto@loentrego.com bash instalar.sh
+#     DOMINIO=loentrego.com CORREO=contacto@loentrego.com PASO_TECNICO='la clave técnica' bash instalar.sh
+#  (PASO_TECNICO: la misma clave del usuario tecnico; habilita el acceso durante el mantenimiento)
 #  Es idempotente: se puede correr de nuevo sin romper nada.
 # =====================================================================
 set -euo pipefail
@@ -118,6 +119,15 @@ systemctl enable loentrego-api   # se inicia cuando el código esté en /srv/loe
 paso "Nginx + Certbot (HTTPS de Let's Encrypt con renovación automática)"
 apt-get install -y -q nginx certbot python3-certbot-nginx
 DIR="$(cd "$(dirname "$0")" && pwd)"
+# Pase técnico para entrar durante el mantenimiento (/_mantenimiento/acceso/): solo se guarda el hash.
+# Con PASO_TECNICO=… se crea o se cambia; sin él, se deja como esté (o cerrado si no existe).
+if [ -n "${PASO_TECNICO:-}" ]; then
+  H=$(printf '%s' "loentrego-paso:$PASO_TECNICO" | sha256sum | cut -d' ' -f1)
+  printf 'map_hash_bucket_size 128;   # el pase es un hash de 64 caracteres\nmap $cookie_le_paso $paso_tecnico {\n  default 0;\n  "%s" 1;\n}\n' "$H" > /etc/nginx/loentrego-paso.conf
+elif [ ! -f /etc/nginx/loentrego-paso.conf ]; then
+  printf 'map_hash_bucket_size 128;\nmap $cookie_le_paso $paso_tecnico {\n  default 0;\n}\n' > /etc/nginx/loentrego-paso.conf
+fi
+chmod 640 /etc/nginx/loentrego-paso.conf
 sed "s/loentrego\.com/$DOMINIO/g" "$DIR/nginx-app.conf" > /etc/nginx/sites-available/loentrego
 install -m 644 "$DIR/nginx-comun.conf" /etc/nginx/snippets/loentrego-comun.conf
 install -m 644 "$DIR/nginx-api.conf" /etc/nginx/snippets/loentrego-api.conf

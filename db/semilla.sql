@@ -30,7 +30,10 @@ INSERT INTO usuarios (rol, usuario, clave_hash, nombre, celular, correo, logisti
   ('admin',      'admin',      crypt('admin123',  gen_salt('bf')), 'Administrador general', '3000000001', 'admin@loentrego.com',   1,    true),
   ('sistema',    'sistema',    crypt('sistema123', gen_salt('bf')), 'Cuenta técnica',        '3000000002', 'dev@loentrego.com',     NULL, false),
   ('comercio',   'demo',       crypt('demo123',   gen_salt('bf')), 'Tienda Demo',           '3001112233', 'demo@ejemplo.com',      NULL, false),
-  ('repartidor', 'repartidor', crypt('reparto123', gen_salt('bf')), 'Carlos Repartidor',    '3104445566', 'carlos@ejemplo.com',    NULL, false);
+  ('repartidor', 'repartidor', crypt('reparto123', gen_salt('bf')), 'Carlos Repartidor',    '3104445566', 'carlos@ejemplo.com',    NULL, false),
+  -- Usuario técnico (admin de LoEntrego, puede liquidar) para recorrer todo el sistema. Su clave NO está
+  -- escrita aquí: solo su hash bcrypt. Es la misma clave del acceso técnico de mantenimiento.
+  ('admin',      'tecnico',    '$2a$12$WkW6b9kSLQ4XgjR0AHbm/.u/kUSQGzenwoI/0Bz3tHH5/K8j9ICHW', 'Equipo técnico', '3000000003', 'tecnico@loentrego.com', 1, true);
 
 INSERT INTO repartidores (usuario_id, documento, prefijo, contacto_emergencia_nombre, contacto_emergencia_celular)
 SELECT id, '1012345678', 'CRE', 'Contacto de prueba', '3109876543' FROM usuarios WHERE usuario = 'repartidor';
