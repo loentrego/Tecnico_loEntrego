@@ -37,7 +37,7 @@ INSERT INTO usuarios (rol, usuario, clave_hash, nombre, celular) VALUES
 INSERT INTO comercios (id, tipo, direccion, detalle)   -- zona_id: se pone cuando se carguen las zonas
 SELECT id, 'ecommerce', 'Calle 80 #15-20', 'Bodega' FROM usuarios WHERE usuario = 'demo';
 
-INSERT INTO repartidores (usuario_id, documento, prefijo)
-SELECT id, '1012345678', 'CRE' FROM usuarios WHERE usuario = 'repartidor';
+INSERT INTO repartidores (usuario_id, documento, prefijo, contacto_emergencia_nombre, contacto_emergencia_celular)
+SELECT id, '1012345678', 'CRE', 'Contacto de prueba', '3109876543' FROM usuarios WHERE usuario = 'repartidor';
 
 COMMIT;
