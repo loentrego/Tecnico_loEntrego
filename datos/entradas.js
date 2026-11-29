@@ -533,7 +533,7 @@ window.ENTRADAS = (() => {
             {
               id: 'solicitud-contactada', nombre: 'Marcar solicitud contactada', metodo: 'PATCH', ruta: '/api/admin/solicitudes/:id', auth,
               cuando: 'Al tocar "Ya la contacté".', envia: [['estado', 'texto', true, 'contactada', '']],
-              recibe: [['ok', 'booleano', true, true, '']], tablas: 'solicitudes_comercio (estado, atendida_por)', errores: [],
+              recibe: [['ok', 'booleano', true, true, '']], tablas: 'solicitudes_comercio (estado)', errores: [],
             },
           ],
         },
@@ -984,8 +984,8 @@ window.ENTRADAS = (() => {
   const EXTRA = [
     ['GET', '/api/salud', 'Monitoreo', 'Responde si la API y la base están arriba.', '—'],
     ['POST', '/api/refrescar', 'AppWeb · Panel', 'Cambia el token de refresco por uno nuevo cuando el de acceso vence.', 'sesiones'],
-    ['POST', '/api/admin/liquidaciones/comercios', 'Admin', 'Hace el corte de un comercio (entran sus pedidos cerrados desde el anterior; no se deja si tiene pedidos en curso) y luego lo marca como pagado.', 'liquidaciones_comercio, v_liquidaciones_comercio'],
-    ['POST', '/api/admin/liquidaciones/repartidores', 'Admin', 'Hace el corte de un repartidor con lo que entregó: sus entregas, sus recogidas y el efectivo cobrado salen de los pedidos.', 'liquidaciones_repartidor, v_liquidaciones_repartidor'],
+    ['POST', '/api/admin/liquidaciones/comercios', 'Admin', 'Hace el corte de un comercio: la base calcula el monto con sus pedidos entregados desde el corte anterior (no se deja si tiene pedidos en curso). Luego se marca como pagado.', 'liquidaciones_comercio, v_liquidaciones_comercio'],
+    ['POST', '/api/admin/liquidaciones/repartidores', 'Admin', 'Hace el corte de un repartidor: sus entregas, sus recogidas y el efectivo cobrado salen de los pedidos (lo que entrega se revisa a mano en bodega).', 'liquidaciones_repartidor, v_liquidaciones_repartidor'],
     ['PUT', '/api/admin/canales', 'Admin', 'Cambia lo que muestra la página de mantenimiento.', 'estado_canales, mantenimientos'],
   ];
 
