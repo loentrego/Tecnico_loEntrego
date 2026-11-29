@@ -50,6 +50,19 @@ nginx -t && systemctl reload nginx
 ```
 Para actualizar después: `cd /srv/loentrego/www/<sitio> && git pull`.
 
+## Actualizar (cada vez que haya cambios en GitHub)
+Un solo comando trae todos los repos, instala la API, agrega `/registro/` a Nginx y arranca todo:
+```bash
+sudo bash /srv/loentrego/tecnico/vps/actualizar.sh
+```
+La primera vez, si `/srv/loentrego/tecnico` no existe:
+```bash
+sudo git clone https://github.com/loentrego/Tecnico_loEntrego.git /srv/loentrego/tecnico
+sudo bash /srv/loentrego/tecnico/vps/actualizar.sh
+```
+Si avisa que la base es de una versión anterior y solo existe el usuario `tecnico`: `sudo bash /srv/loentrego/tecnico/vps/actualizar.sh --base-nueva`
+(guarda antes una copia en `/srv/loentrego/respaldos/`).
+
 ## Comprobar
 ```bash
 ls /srv/loentrego/mantenimiento/                  # web.on app.on admin.on
