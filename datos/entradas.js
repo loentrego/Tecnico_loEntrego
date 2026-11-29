@@ -428,7 +428,7 @@ window.ENTRADAS = (() => {
             {
               id: 'evidencia', nombre: 'Subir evidencia', metodo: 'POST', ruta: '/api/pedidos/:id/evidencias', auth,
               cuando: 'Al tomar la foto. Va como multipart/form-data, no JSON.',
-              envia: [['archivo', 'archivo', true, 'foto.jpg', 'multipart'], ['tipo', 'texto', true, 'foto_entrega', 'foto_entrega · firma · foto_fachada']],
+              envia: [['archivo', 'archivo', true, 'foto.jpg', 'multipart'], ['tipo', 'texto', true, 'foto_entrega', 'foto_entrega · foto_fachada (no hay firmas)']],
               recibe: [['id', 'uuid', true, '91ab…', ''], ['url', 'texto', true, 'https://…/evidencias/91ab.jpg', 'Enlace firmado, 1 hora']],
               tablas: 'evidencias', errores: [['413', 'Imagen de más de 8 MB'], ['415', 'Solo JPG, PNG o WebP']],
             },
@@ -541,7 +541,7 @@ window.ENTRADAS = (() => {
             ['botón (radio)', 'Por repartidor · Lista', 'agrupar', 'Solo cambia cómo se ve', 'local'],
             ['botón (fila)', 'Cada pedido', 'id', 'Abre la ficha', 'ficha'],
             ['botón (radio)', 'Cambiar estado (en la ficha)', 'estado', 'Mismas reglas del flujo', 'estado-admin'],
-            ['lista (select)', 'Reasignar repartidor (en la ficha)', 'repartidor_id', 'Repartidores de la zona primero', 'reasignar'],
+            ['lista (select)', 'Reasignar quién recoge o quién entrega (en la ficha)', 'tarea · repartidor_id', 'Repartidores de la zona primero', 'reasignar'],
           ],
           llamadas: [
             {
@@ -564,8 +564,8 @@ window.ENTRADAS = (() => {
             {
               id: 'reasignar', nombre: 'Reasignar repartidor', metodo: 'POST', ruta: '/api/admin/pedidos/:id/repartidor', auth,
               cuando: 'Al cambiar el repartidor en la ficha.',
-              envia: [['repartidor_id', 'uuid', true, 'r2', '']],
-              recibe: 'PedidoDetalle', tablas: 'pedidos, asignaciones (anterior, nuevo, hora y quién)', errores: [['409', 'El pedido ya está cerrado']],
+              envia: [['tarea', 'texto', true, 'entregar', 'recoger · entregar'], ['repartidor_id', 'uuid', true, 'r2', 'Puede ser el mismo de la otra tarea']],
+              recibe: 'PedidoDetalle', tablas: 'pedidos (repartidor_recoge_id o repartidor_entrega_id), asignaciones (tarea, anterior, nuevo, hora y quién)', errores: [['409', 'El pedido ya está cerrado']],
             },
           ],
         },
@@ -719,10 +719,11 @@ window.ENTRADAS = (() => {
               id: 'intercambio', nombre: 'Intercambiar repartidor', metodo: 'PATCH', ruta: '/api/admin/pedidos/{id}/repartidor', auth,
               cuando: 'Al confirmar.',
               envia: [
+                ['tarea', 'texto', true, 'entregar', 'recoger · entregar'],
                 ['repartidor_id', 'uuid', true, 'r2', 'El nuevo repartidor. El pedido va en la ruta'],
               ],
               recibe: [['pedido', 'PedidoResumen', true, null, 'Con el nuevo repartidor']],
-              tablas: 'pedidos (solo cambia repartidor_id), asignaciones (se llena sola: anterior, nuevo, hora y quién)', errores: [['409', 'El paquete ya se entregó']],
+              tablas: 'pedidos (cambia repartidor_recoge_id o repartidor_entrega_id), asignaciones (se llena sola: tarea, anterior, nuevo, hora y quién)', errores: [['409', 'El paquete ya se entregó']],
             },
           ],
         },
@@ -980,8 +981,8 @@ window.ENTRADAS = (() => {
   const EXTRA = [
     ['GET', '/api/salud', 'Monitoreo', 'Responde si la API y la base están arriba.', '—'],
     ['POST', '/api/refrescar', 'AppWeb · Panel', 'Cambia el token de refresco por uno nuevo cuando el de acceso vence.', 'sesiones'],
-    ['POST', '/api/admin/liquidaciones/comercios', 'Admin', 'Liquida los pedidos entregados pendientes de un comercio y luego la marca como pagada.', 'liquidaciones_comercio, pedidos'],
-    ['POST', '/api/admin/liquidaciones/repartidores', 'Admin', 'Liquida los pedidos cerrados de un repartidor con lo que entregó.', 'liquidaciones_repartidor, pedidos'],
+    ['POST', '/api/admin/liquidaciones/comercios', 'Admin', 'Hace el corte de un comercio (entran sus pedidos cerrados desde el anterior; no se deja si tiene pedidos en curso) y luego lo marca como pagado.', 'liquidaciones_comercio, v_liquidaciones_comercio'],
+    ['POST', '/api/admin/liquidaciones/repartidores', 'Admin', 'Hace el corte de un repartidor con lo que entregó: sus entregas, sus recogidas y el efectivo cobrado salen de los pedidos.', 'liquidaciones_repartidor, v_liquidaciones_repartidor'],
     ['PUT', '/api/admin/canales', 'Admin', 'Cambia lo que muestra la página de mantenimiento.', 'estado_canales, mantenimientos'],
   ];
 

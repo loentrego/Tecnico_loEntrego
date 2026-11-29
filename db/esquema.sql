@@ -160,10 +160,26 @@ CREATE TABLE zonas (
   repartidor_id     uuid NOT NULL REFERENCES repartidores(usuario_id),
   -- Lo que escribe la persona
   nombre            text NOT NULL,
-  contorno          geometry(MultiPolygon, 4326) NOT NULL
+  contorno          geometry(MultiPolygon, 4326) NOT NULL,
+  activa            boolean NOT NULL DEFAULT true           -- inactiva: no recibe pedidos (solo la cuenta de sistema la cambia)
 );   -- se borra sin archivar: nada la nombra (el pedido guarda el repartidor) y el historial queda en auditoria
 CREATE INDEX zonas_contorno_idx ON zonas USING gist (contorno);
 CREATE INDEX zonas_repartidor_idx ON zonas (repartidor_id);
+
+-- Solo la cuenta de sistema activa o desactiva zonas y áreas (el admin edita zonas, pero no las apaga).
+-- Quién: app.usuario_id, que el backend pone en cada transacción; vacío = proceso interno.
+CREATE FUNCTION solo_sistema_activa() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE quien uuid := nullif(current_setting('app.usuario_id', true), '')::uuid;
+BEGIN
+  IF (TG_OP = 'INSERT' AND NOT NEW.activa) OR (TG_OP = 'UPDATE' AND NEW.activa IS DISTINCT FROM OLD.activa) THEN
+    IF quien IS NOT NULL AND NOT EXISTS (SELECT 1 FROM usuarios WHERE id = quien AND rol = 'sistema') THEN
+      RAISE EXCEPTION 'Solo la cuenta de sistema puede activar o desactivar % ', TG_TABLE_NAME;
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER t_zonas_activa BEFORE INSERT OR UPDATE ON zonas FOR EACH ROW EXECUTE FUNCTION solo_sistema_activa();
+CREATE TRIGGER t_areas_activa BEFORE INSERT OR UPDATE ON areas FOR EACH ROW EXECUTE FUNCTION solo_sistema_activa();
 
 -- =====================================================================
 --  5. COMERCIOS
@@ -186,19 +202,19 @@ CREATE TABLE comercios (
 -- =====================================================================
 CREATE SEQUENCE pedidos_codigo_seq START 1001;
 
--- La persona (comercio) llena el formulario "Nuevo pedido" de la AppWeb. El backend ubica la dirección
--- (sin guardar coordenadas) y con zona_para_punto() pone el repartidor de esa zona y la tarifa de su área.
--- La zona no se guarda: va implícita en el repartidor.
+-- La persona (comercio) llena el formulario "Nuevo pedido" de la AppWeb. Al crearlo, el backend pone:
+--   · repartidor_recoge_id: el de la zona del comercio (comercios.zona_id), que lo recoge.
+--   · repartidor_entrega_id y tarifa: con zona_para_punto() sobre la dirección del destinatario
+--     (sin guardar coordenadas), el de esa zona y la tarifa de su área.
+-- Pueden ser el mismo repartidor o dos distintos: no hay ninguna regla entre ellos.
 CREATE TABLE pedidos (
   -- Llaves
   id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   codigo                 text NOT NULL UNIQUE CHECK (codigo ~ '^[A-Z]{3}-[0-9]{7}$'), -- número de guía: lo arma la base al registrar el pedido (CRE-0000042)
   comercio_id            uuid NOT NULL REFERENCES comercios(id), -- quien lo creó (el comercio es su propia cuenta)
-  repartidor_id          uuid REFERENCES repartidores(usuario_id),
+  repartidor_recoge_id   uuid REFERENCES repartidores(usuario_id), -- lo recoge en el comercio
+  repartidor_entrega_id  uuid REFERENCES repartidores(usuario_id), -- lo lleva al destinatario (puede ser el mismo)
   pedido_origen_id       uuid REFERENCES pedidos(id),            -- reintento de un "no entregado"
-  liquidacion_comercio_id    uuid,                               -- en qué liquidación al comercio entró (llaves abajo, en DINERO)
-  liquidacion_recogida_id    uuid,                               -- se le pagó la recogida ($3.000) a quien lo recogió y no lo entregó
-  liquidacion_entrega_id     uuid,                               -- se le pagó la entrega ($5.000) a quien lo entregó
   -- Lo que escribe la persona
   destinatario_nombre    text NOT NULL,
   destinatario_telefono  text NOT NULL CHECK (destinatario_telefono ~ '^[0-9]{7,10}$'),
@@ -211,12 +227,15 @@ CREATE TABLE pedidos (
   estado                 estado_pedido NOT NULL DEFAULT 'por_recoger', -- el último evento; cambia solo registrando un evento
   intentos               smallint NOT NULL DEFAULT 1 CHECK (intentos >= 1),
   creado                 timestamptz NOT NULL DEFAULT now(),     -- se entrega al día siguiente
-  cerrado_en             timestamptz,                            -- cuando llega a entregado/no_entregado/cancelado
-  CHECK (estado = 'por_recoger' OR estado = 'cancelado' OR repartidor_id IS NOT NULL)
+  cerrado_en             timestamptz,                            -- cuando llega a entregado/no_entregado/cancelado (con esto se liquida)
+  CHECK (estado IN ('por_recoger', 'cancelado') OR repartidor_recoge_id IS NOT NULL),
+  CHECK (estado <> 'entregado' OR repartidor_entrega_id IS NOT NULL)
 );
 CREATE INDEX pedidos_comercio_idx   ON pedidos (comercio_id, creado DESC);
 CREATE INDEX pedidos_comercio_dia_idx ON pedidos (comercio_id, dia_de(creado));
-CREATE INDEX pedidos_repartidor_idx ON pedidos (repartidor_id, dia_de(creado)) WHERE repartidor_id IS NOT NULL;
+CREATE INDEX pedidos_recoge_idx     ON pedidos (repartidor_recoge_id, cerrado_en) WHERE repartidor_recoge_id IS NOT NULL;
+CREATE INDEX pedidos_entrega_idx    ON pedidos (repartidor_entrega_id, cerrado_en) WHERE repartidor_entrega_id IS NOT NULL;
+CREATE INDEX pedidos_cierre_com_idx ON pedidos (comercio_id, cerrado_en) WHERE cerrado_en IS NOT NULL;
 CREATE INDEX pedidos_activos_idx    ON pedidos (estado) WHERE estado IN ('por_recoger', 'recogido', 'en_camino');
 CREATE INDEX pedidos_dia_idx        ON pedidos (dia_de(creado));
 
@@ -238,8 +257,8 @@ CREATE TABLE pedido_eventos (
 );
 CREATE INDEX pedido_eventos_idx ON pedido_eventos (pedido_id, ocurrido);
 
--- Asignaciones (dato auxiliar): cada vez que cambia pedidos.repartidor_id queda quién lo tenía,
--- a quién pasó, a qué hora y quién lo hizo. Sin motivo. El repartidor vigente es el de pedidos.repartidor_id.
+-- Asignaciones (dato auxiliar): cada vez que cambia quién recoge o quién entrega un pedido queda
+-- quién lo tenía, a quién pasó, a qué hora y quién lo hizo. Los vigentes son los de pedidos.
 CREATE TABLE asignaciones (
   -- Llaves
   id                   bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -248,12 +267,13 @@ CREATE TABLE asignaciones (
   repartidor_nuevo     uuid NOT NULL REFERENCES repartidores(usuario_id), -- a quién pasó
   hecho_por            uuid REFERENCES usuarios(id),             -- quién lo cambió (null = sistema)
   -- Lo que pone el sistema
+  tarea                text NOT NULL CHECK (tarea IN ('recoger', 'entregar')),
   ocurrido             timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX asignaciones_idx ON asignaciones (pedido_id, ocurrido);
 
--- Evidencias de entrega (foto, firma) o de no entrega
--- Evidencia de la entrega: foto o firma (los únicos archivos que maneja LoEntrego por ahora).
+-- Evidencia: foto de la entrega o, si no se pudo entregar, de la fachada. Sin firmas.
+-- Son los únicos archivos que maneja LoEntrego por ahora.
 -- La imagen vive en el almacenamiento de objetos; aquí va su ficha.
 CREATE TABLE evidencias (
   -- Llaves
@@ -261,7 +281,7 @@ CREATE TABLE evidencias (
   pedido_id   uuid NOT NULL REFERENCES pedidos(id) ON DELETE CASCADE,
   subido_por  uuid REFERENCES usuarios(id),                      -- el repartidor que la tomó
   -- Lo que escribe la persona
-  tipo        text NOT NULL CHECK (tipo IN ('foto_entrega', 'firma', 'foto_fachada')),
+  tipo        text NOT NULL CHECK (tipo IN ('foto_entrega', 'foto_fachada')),
   -- Lo que pone el sistema
   llave       text NOT NULL UNIQUE,                              -- ruta en el almacenamiento (p. ej. evidencias/2026/11/91ab.jpg)
   tipo_mime   text NOT NULL CHECK (tipo_mime IN ('image/jpeg', 'image/png', 'image/webp')),
@@ -272,9 +292,9 @@ CREATE INDEX evidencias_pedido_idx ON evidencias (pedido_id);
 
 -- =====================================================================
 --  7. DINERO: liquidación de comercios y de repartidores (panel admin → Liquidación)
---  Cada liquidación toma los pedidos cerrados que aún no se han liquidado. El pedido
---  guarda en qué liquidación entró (así nunca entra en dos). Los totales son la foto
---  del momento en que se liquidó: no cambian si después se corrige un pedido.
+--  Una liquidación es un corte: entran los pedidos que se cerraron (cerrado_en) después del corte
+--  anterior y hasta el momento de esta (creado). Los montos no se guardan: salen de los pedidos
+--  (cobro y tarifa) en v_liquidaciones_comercio y v_liquidaciones_repartidor. Una anulada no cuenta.
 -- =====================================================================
 
 -- Comercio: lo cobrado contraentrega menos las tarifas de envío
@@ -284,19 +304,15 @@ CREATE TABLE liquidaciones_comercio (
   comercio_id    uuid NOT NULL REFERENCES comercios(id),
   hecha_por      uuid REFERENCES usuarios(id),
   -- Lo que pone el sistema
-  total_recaudo  bigint NOT NULL DEFAULT 0,
-  total_tarifas  bigint NOT NULL DEFAULT 0,
-  neto           bigint GENERATED ALWAYS AS (total_recaudo - total_tarifas) STORED, -- negativo = el comercio debe
   estado         estado_liquidacion NOT NULL DEFAULT 'aprobada', -- aprobada (por pagar) → pagada
   pagada_en      timestamptz,
-  creado         timestamptz NOT NULL DEFAULT now()
+  creado         timestamptz NOT NULL DEFAULT now()              -- el corte
 );
+CREATE INDEX liq_comercio_idx ON liquidaciones_comercio (comercio_id, creado) WHERE estado <> 'anulada';
 
--- Repartidor: cuántos pedidos tuvo, el efectivo que cobró y lo que se le paga por hacerlos.
--- Un pedido puede entrar en dos liquidaciones de repartidor: la recogida (a quien lo recogió y no lo
--- entregó: no_entregado, o se pasó a otro) y la entrega (a quien lo entregó). Si el mismo lo recoge y
--- lo entrega, solo cuenta la entrega. Quién lo recogió sale del evento "recogido" en pedido_eventos.
--- Lo que debe entregar es lo cobrado menos su pago; recibido es lo que realmente entregó.
+-- Repartidor: $5.000 por cada pedido que entregó y $3.000 por cada uno que recogió y no entregó él
+-- (quedó no entregado, o lo entregó otro). Si él mismo lo recoge y lo entrega, cobra solo la entrega.
+-- Lo que debe entregar es el efectivo de sus entregas menos su pago.
 CREATE TABLE liquidaciones_repartidor (
   -- Llaves
   id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -305,26 +321,13 @@ CREATE TABLE liquidaciones_repartidor (
   -- Lo que escribe la persona
   recibido       bigint,                                         -- lo que entregó (vacío = exacto)
   -- Lo que pone el sistema
-  entregados     int NOT NULL DEFAULT 0,
-  recogidos      int NOT NULL DEFAULT 0,                         -- recogidos que no se pudieron entregar
-  pago_entrega   integer NOT NULL DEFAULT 5000,                  -- por pedido entregado
-  pago_recogida  integer NOT NULL DEFAULT 3000,                  -- por pedido recogido y no entregado
-  cobrado        bigint NOT NULL DEFAULT 0,                      -- efectivo contraentrega de sus entregas
-  pago           bigint GENERATED ALWAYS AS (entregados::bigint * pago_entrega + recogidos::bigint * pago_recogida) STORED,
-  neto           bigint GENERATED ALWAYS AS (cobrado - entregados::bigint * pago_entrega - recogidos::bigint * pago_recogida) STORED, -- lo que debe entregar (negativo = se le paga)
+  pago_entrega   integer NOT NULL DEFAULT 5000,                  -- valor vigente al liquidar (de ajustes): si cambia, lo pasado no cambia
+  pago_recogida  integer NOT NULL DEFAULT 3000,
   estado         estado_liquidacion NOT NULL DEFAULT 'pagada',
   pagada_en      timestamptz,
-  creado         timestamptz NOT NULL DEFAULT now()
+  creado         timestamptz NOT NULL DEFAULT now()              -- el corte
 );
-
--- En qué liquidación entró cada pedido
--- (las columnas están en pedidos, con las llaves; aquí solo se enlazan porque estas tablas van después)
-ALTER TABLE pedidos
-  ADD FOREIGN KEY (liquidacion_comercio_id) REFERENCES liquidaciones_comercio(id),
-  ADD FOREIGN KEY (liquidacion_recogida_id) REFERENCES liquidaciones_repartidor(id),
-  ADD FOREIGN KEY (liquidacion_entrega_id)  REFERENCES liquidaciones_repartidor(id);
-CREATE INDEX pedidos_sin_liquidar_com_idx ON pedidos (comercio_id) WHERE liquidacion_comercio_id IS NULL AND estado = 'entregado';
-CREATE INDEX pedidos_sin_liquidar_ent_idx ON pedidos (repartidor_id) WHERE liquidacion_entrega_id IS NULL AND estado = 'entregado';
+CREATE INDEX liq_repartidor_idx ON liquidaciones_repartidor (repartidor_id, creado) WHERE estado <> 'anulada';
 
 -- =====================================================================
 --  8. CAPTACIÓN (web y enlaces del panel)
@@ -435,33 +438,33 @@ CREATE INDEX auditoria_usuario_idx ON auditoria (usuario_id, ocurrido DESC);
 CREATE FUNCTION zona_para_punto(lat double precision, lon double precision)
 RETURNS TABLE (id integer, nombre text, dentro boolean, repartidor_id uuid, tarifa integer) LANGUAGE sql STABLE AS $$
   WITH p AS (SELECT ST_SetSRID(ST_MakePoint(lon, lat), 4326) AS g),
+  vivas AS (SELECT z.*, a.tarifa FROM zonas z JOIN areas a ON a.id = z.area_id AND a.activa WHERE z.activa),
   z AS (
-    (SELECT z.id, z.nombre, true AS dentro, z.repartidor_id, z.area_id FROM zonas z, p
-      WHERE ST_Covers(z.contorno, p.g)
-      ORDER BY z.id LIMIT 1)                               -- en un borde compartido, siempre la misma
+    (SELECT v.id, v.nombre, true AS dentro, v.repartidor_id, v.tarifa FROM vivas v, p
+      WHERE ST_Covers(v.contorno, p.g)
+      ORDER BY v.id LIMIT 1)                               -- en un borde compartido, siempre la misma
     UNION ALL
-    (SELECT z.id, z.nombre, false, z.repartidor_id, z.area_id FROM zonas z, p
-      WHERE NOT EXISTS (
-        SELECT 1 FROM zonas z2 WHERE ST_Covers(z2.contorno, p.g))
-      ORDER BY z.contorno <-> p.g LIMIT 1)
+    (SELECT v.id, v.nombre, false, v.repartidor_id, v.tarifa FROM vivas v, p
+      WHERE NOT EXISTS (SELECT 1 FROM vivas v2 WHERE ST_Covers(v2.contorno, p.g))
+      ORDER BY v.contorno <-> p.g LIMIT 1)
     LIMIT 1)
   SELECT z.id, z.nombre, z.dentro,
          (SELECT u.id FROM usuarios u WHERE u.id = z.repartidor_id AND u.estado = 'activo'),
-         a.tarifa
-  FROM z JOIN areas a ON a.id = z.area_id AND a.activa
+         z.tarifa
+  FROM z
 $$;
 
--- Al registrar un pedido: el backend ya trae el repartidor y la tarifa (de zona_para_punto).
--- La base arma el número de guía: prefijo del repartidor + su contador (CRE-0000042).
--- Si no tiene repartidor (el de la zona está pausado), sale con LOE + secuencia general.
+-- Al registrar un pedido: el backend ya trae los repartidores y la tarifa.
+-- La base arma el número de guía con el prefijo del que entrega (o, si no hay, del que recoge)
+-- + su contador (CRE-0000042). Si no hay ninguno, sale con LOE + secuencia general.
 CREATE FUNCTION pedido_al_crear() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE pre text; num int;
 BEGIN
   IF NEW.estado <> 'por_recoger' THEN RAISE EXCEPTION 'Un pedido nuevo empieza en por_recoger'; END IF;
   IF NEW.codigo IS NULL THEN
-    IF NEW.repartidor_id IS NOT NULL THEN
+    IF coalesce(NEW.repartidor_entrega_id, NEW.repartidor_recoge_id) IS NOT NULL THEN
       UPDATE repartidores SET contador_pedidos = contador_pedidos + 1
-       WHERE usuario_id = NEW.repartidor_id AND prefijo IS NOT NULL
+       WHERE usuario_id = coalesce(NEW.repartidor_entrega_id, NEW.repartidor_recoge_id) AND prefijo IS NOT NULL
        RETURNING prefijo, contador_pedidos INTO pre, num;   -- dos pedidos a la vez nunca reciben el mismo número
     END IF;
     IF pre IS NULL THEN pre := 'LOE'; num := nextval('pedidos_codigo_seq'); END IF;
@@ -477,10 +480,15 @@ BEGIN
   IF TG_OP = 'INSERT' THEN   -- primer evento: lo crea el comercio
     INSERT INTO pedido_eventos (pedido_id, estado, usuario_id) VALUES (NEW.id, 'por_recoger', NEW.comercio_id);
   END IF;
-  IF NEW.repartidor_id IS NOT NULL AND (TG_OP = 'INSERT' OR NEW.repartidor_id IS DISTINCT FROM OLD.repartidor_id) THEN
-    INSERT INTO asignaciones (pedido_id, repartidor_anterior, repartidor_nuevo, hecho_por)
-    VALUES (NEW.id, CASE WHEN TG_OP = 'UPDATE' THEN OLD.repartidor_id END, NEW.repartidor_id,
-            nullif(current_setting('loentrego.usuario', true), '')::uuid);
+  IF NEW.repartidor_recoge_id IS NOT NULL AND (TG_OP = 'INSERT' OR NEW.repartidor_recoge_id IS DISTINCT FROM OLD.repartidor_recoge_id) THEN
+    INSERT INTO asignaciones (pedido_id, tarea, repartidor_anterior, repartidor_nuevo, hecho_por)
+    VALUES (NEW.id, 'recoger', CASE WHEN TG_OP = 'UPDATE' THEN OLD.repartidor_recoge_id END, NEW.repartidor_recoge_id,
+            nullif(current_setting('app.usuario_id', true), '')::uuid);
+  END IF;
+  IF NEW.repartidor_entrega_id IS NOT NULL AND (TG_OP = 'INSERT' OR NEW.repartidor_entrega_id IS DISTINCT FROM OLD.repartidor_entrega_id) THEN
+    INSERT INTO asignaciones (pedido_id, tarea, repartidor_anterior, repartidor_nuevo, hecho_por)
+    VALUES (NEW.id, 'entregar', CASE WHEN TG_OP = 'UPDATE' THEN OLD.repartidor_entrega_id END, NEW.repartidor_entrega_id,
+            nullif(current_setting('app.usuario_id', true), '')::uuid);
   END IF;
   RETURN NULL;
 END $$;
@@ -551,13 +559,13 @@ GROUP BY dia_de(creado);
 -- Por repartidor
 CREATE VIEW v_repartidores AS
 SELECT r.usuario_id AS repartidor_id, u.nombre, u.estado,
-       count(p.id) FILTER (WHERE p.estado = 'entregado')                         AS entregas,
-       count(p.id) FILTER (WHERE p.estado = 'no_entregado')                      AS no_entregas,
-       count(p.id) FILTER (WHERE p.estado IN ('por_recoger', 'recogido', 'en_camino')) AS activos,
+       count(p.id) FILTER (WHERE p.estado = 'entregado' AND p.repartidor_entrega_id = r.usuario_id)    AS entregas,
+       count(p.id) FILTER (WHERE p.estado = 'no_entregado' AND p.repartidor_entrega_id = r.usuario_id) AS no_entregas,
+       count(p.id) FILTER (WHERE p.estado IN ('por_recoger', 'recogido', 'en_camino'))                 AS activos,
        (SELECT string_agg(z.nombre, ', ' ORDER BY z.nombre) FROM zonas z WHERE z.repartidor_id = r.usuario_id) AS zonas
 FROM repartidores r
 JOIN usuarios u ON u.id = r.usuario_id
-LEFT JOIN pedidos p ON p.repartidor_id = r.usuario_id
+LEFT JOIN pedidos p ON r.usuario_id IN (p.repartidor_recoge_id, p.repartidor_entrega_id)
 GROUP BY r.usuario_id, u.nombre, u.estado;
 
 -- Por comercio
@@ -577,9 +585,10 @@ GROUP BY c.id, u.nombre, u.estado;
 -- que el promedio; muy por encima es señal de partir su zona o sumar un repartidor.
 CREATE VIEW v_carga_repartidores AS
 WITH dias AS (
-  SELECT p.repartidor_id, dia_de(p.creado) AS dia, count(*) AS n
+  SELECT r.id AS repartidor_id, dia_de(p.creado) AS dia, count(DISTINCT p.id) AS n   -- recoger y entregar cuentan como carga
   FROM pedidos p
-  WHERE p.repartidor_id IS NOT NULL AND dia_de(p.creado) > dia_de(now()) - 30
+  CROSS JOIN LATERAL (VALUES (p.repartidor_recoge_id), (p.repartidor_entrega_id)) r(id)
+  WHERE r.id IS NOT NULL AND dia_de(p.creado) > dia_de(now()) - 30
   GROUP BY 1, 2
 ), prom AS (
   SELECT repartidor_id, avg(n) AS promedio,
@@ -635,18 +644,63 @@ GROUP BY p.comercio_id, pe.periodo, pe.orden;
 
 -- Métricas de cada repartidor por periodo (se le evalúa solo por estos números)
 CREATE VIEW v_metricas_repartidor AS
-SELECT p.repartidor_id, pe.periodo, pe.orden,
-       count(*)::int                                         AS asignados,
+-- Las entregas se le cuentan al que entrega; las recogidas, al que recoge.
+SELECT p.repartidor_entrega_id AS repartidor_id, pe.periodo, pe.orden,
+       count(*)::int                                         AS para_entregar,
        count(*) FILTER (WHERE p.estado = 'entregado')::int    AS entregados,
        count(*) FILTER (WHERE p.estado = 'no_entregado')::int AS no_entregados,
        round(100.0 * count(*) FILTER (WHERE p.estado = 'entregado')
              / nullif(count(*) FILTER (WHERE p.estado IN ('entregado', 'no_entregado')), 0), 1) AS efectividad,
        coalesce(sum(p.cobro) FILTER (WHERE p.estado = 'entregado'), 0)::bigint AS cobrado,
-       round(avg(extract(epoch FROM p.cerrado_en - t.recogido_en) / 60) FILTER (WHERE p.estado = 'entregado')) AS minutos_promedio
+       round(avg(extract(epoch FROM p.cerrado_en - t.recogido_en) / 60) FILTER (WHERE p.estado = 'entregado')) AS minutos_promedio,
+       (SELECT count(*)::int FROM pedidos q WHERE q.repartidor_recoge_id = p.repartidor_entrega_id
+          AND dia_de(q.creado) >= pe.desde AND q.estado NOT IN ('por_recoger', 'cancelado')) AS recogidos
 FROM periodos pe
-JOIN pedidos p ON dia_de(p.creado) >= pe.desde AND p.repartidor_id IS NOT NULL
+JOIN pedidos p ON dia_de(p.creado) >= pe.desde AND p.repartidor_entrega_id IS NOT NULL
 JOIN v_pedidos_tiempos t ON t.pedido_id = p.id
-GROUP BY p.repartidor_id, pe.periodo, pe.orden;
+GROUP BY p.repartidor_entrega_id, pe.periodo, pe.orden, pe.desde;
+
+-- =====================================================================
+--  LIQUIDACIONES: los montos de cada corte, calculados desde los pedidos
+-- =====================================================================
+-- Pedidos de cada liquidación de comercio: cerrados entre el corte anterior y este
+CREATE VIEW v_liquidaciones_comercio AS
+WITH l AS (
+  SELECT lc.*, coalesce(lag(lc.creado) OVER (PARTITION BY lc.comercio_id ORDER BY lc.creado), '-infinity') AS desde
+  FROM liquidaciones_comercio lc WHERE lc.estado <> 'anulada'
+)
+SELECT l.id, l.comercio_id, l.desde, l.creado AS hasta, l.estado, l.pagada_en, l.hecha_por,
+       count(p.id) FILTER (WHERE p.estado = 'entregado')::int                       AS entregados,
+       coalesce(sum(p.cobro)  FILTER (WHERE p.estado = 'entregado'), 0)::bigint     AS recaudo,
+       coalesce(sum(p.tarifa) FILTER (WHERE p.estado = 'entregado'), 0)::bigint     AS tarifas,
+       coalesce(sum(p.cobro - p.tarifa) FILTER (WHERE p.estado = 'entregado'), 0)::bigint AS neto   -- negativo = el comercio debe
+FROM l
+LEFT JOIN pedidos p ON p.comercio_id = l.comercio_id AND p.cerrado_en > l.desde AND p.cerrado_en <= l.creado
+GROUP BY l.id, l.comercio_id, l.desde, l.creado, l.estado, l.pagada_en, l.hecha_por;
+
+-- Pedidos de cada liquidación de repartidor
+CREATE VIEW v_liquidaciones_repartidor AS
+WITH l AS (
+  SELECT lr.*, coalesce(lag(lr.creado) OVER (PARTITION BY lr.repartidor_id ORDER BY lr.creado), '-infinity') AS desde
+  FROM liquidaciones_repartidor lr WHERE lr.estado <> 'anulada'
+), c AS (
+  SELECT l.id,
+         count(*) FILTER (WHERE p.estado = 'entregado' AND p.repartidor_entrega_id = l.repartidor_id)::int AS entregados,
+         count(*) FILTER (WHERE p.repartidor_recoge_id = l.repartidor_id AND p.estado IN ('entregado', 'no_entregado')
+                            AND NOT (p.estado = 'entregado' AND p.repartidor_entrega_id = l.repartidor_id)
+                            AND EXISTS (SELECT 1 FROM pedido_eventos e WHERE e.pedido_id = p.id AND e.estado = 'recogido'))::int AS recogidos,
+         coalesce(sum(p.cobro) FILTER (WHERE p.estado = 'entregado' AND p.repartidor_entrega_id = l.repartidor_id), 0)::bigint AS cobrado
+  FROM l
+  LEFT JOIN pedidos p ON l.repartidor_id IN (p.repartidor_recoge_id, p.repartidor_entrega_id)
+                     AND p.cerrado_en > l.desde AND p.cerrado_en <= l.creado
+  GROUP BY l.id
+)
+SELECT l.id, l.repartidor_id, l.desde, l.creado AS hasta, l.estado, l.pagada_en, l.hecha_por,
+       c.entregados, c.recogidos, c.cobrado,
+       (c.entregados::bigint * l.pago_entrega + c.recogidos::bigint * l.pago_recogida) AS pago,
+       c.cobrado - (c.entregados::bigint * l.pago_entrega + c.recogidos::bigint * l.pago_recogida) AS neto,   -- lo que debe entregar (negativo = se le paga)
+       l.recibido
+FROM l JOIN c ON c.id = l.id;
 
 
 -- =====================================================================
