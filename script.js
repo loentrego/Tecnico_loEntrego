@@ -16,7 +16,7 @@
     { id: 'pedidos', nombre: 'Pedidos', color: '#B5DB2E', tablas: ['pedidos', 'pedido_eventos', 'evidencias'], txt: 'El centro: cada pedido, lo que se salió de lo normal (eventos) y la foto de la entrega.' },
     { id: 'dinero', nombre: 'Dinero', color: '#FF8A1F', tablas: ['liquidaciones_comercio', 'liquidaciones_repartidor'], txt: 'Liquidación de comercios (cobrado menos envíos) y de repartidores (cobrado menos su pago). Cada liquidación es un corte: entran los pedidos cerrados desde el corte anterior. Los montos no se guardan, salen de los pedidos (v_liquidaciones_comercio y v_liquidaciones_repartidor).' },
     { id: 'captacion', nombre: 'Captación', color: '#C3B9FF', tablas: ['solicitudes_comercio'], txt: 'Lo que llega del formulario Únete de la web (el único formulario de la web). Los repartidores no se postulan: se habla con ellos y se les envía el enlace.' },
-    { id: 'sistema', nombre: 'Sistema', color: '#5D5889', tablas: ['enlaces_registro', 'asignaciones', 'auditoria', 'estado_canales', 'mantenimientos', 'ajustes'], txt: 'Registros del sistema: enlaces creados (y qué cuenta se creó con cada uno), intercambios de repartidor (asignaciones), auditoría, mantenimiento y ajustes.' },
+    { id: 'sistema', nombre: 'Sistema', color: '#5D5889', tablas: ['enlaces_registro', 'auditoria', 'mantenimientos', 'ajustes'], txt: 'Registros del sistema: enlaces de registro pendientes, auditoría (todo cambio, incluidos los de repartidor de un pedido), mantenimientos y ajustes (con los canales de la página de mantenimiento).' },
   ];
   const areaDe = {};
   AREAS.forEach((a) => a.tablas.forEach((t) => (areaDe[t] = a)));
@@ -32,15 +32,13 @@
     repartidores: 'Datos del repartidor: cédula de ciudadanía (solo el número, no se valida por sistema), prefijo de sus guías y su contador, estado y contacto de emergencia. Empieza el día que se registra (usuarios.creado): el admin ya habló con él antes de enviarle el enlace.',
     pedidos: 'Cada envío: destinatario, dirección, cobro contraentrega, tarifa, estado y dos repartidores: el que lo recoge (zona del comercio) y el que lo entrega (zona del destinatario); pueden ser el mismo.',
     pedido_eventos: 'Todo lo que se sale del proceso normal de un pedido, lo reporte el comercio, el repartidor o el admin: quién avisó, el motivo, su nota y cuándo. Cada intento de entrega fallido es un evento. El estado no va aquí: está en pedidos, y sus cambios (quién y cuándo) en auditoria.',
-    asignaciones: 'Dato auxiliar: cada cambio de repartidor del pedido: quién lo tenía, a quién pasó, la hora y quién lo hizo. Se llena sola.',
     evidencias: 'Foto de la entrega (o de la fachada si no se pudo entregar); no hay firmas ni tipos. Solo guarda dónde está la foto (llave): tamaño y formato los sabe el almacenamiento, y el backend revisa al subirla que sea JPG, PNG o WebP de máximo 8 MB.',
     liquidaciones_comercio: 'Un corte de cuentas con un comercio: el monto (lo cobrado menos los envíos de sus pedidos entregados desde el corte anterior, lo calcula la base al crearlo), quién lo hizo, cuándo y si ya se pagó. Negativo = el comercio debe.',
     liquidaciones_repartidor: 'Un corte de cuentas con un repartidor: quién lo hizo, cuándo, si ya se pagó y la tarifa de pago vigente. Sus entregas ($5.000 c/u), recogidas que no entregó él ($3.000 c/u) y el efectivo que cobró salen de los pedidos. Todo lo hace el sistema; lo que entrega en efectivo se revisa a mano en bodega.',
     solicitudes_comercio: 'Formulario "Únete" de la web: lo que escribió quien quiere ser comercio y en qué va la solicitud. Todavía no hay comercio, así que no apunta a ninguno.',
-    enlaces_registro: 'Enlaces que genera el panel para registrar a un comercio o repartidor. Sirven una vez y vencen en 24 h; usado_por dice qué cuenta se creó con él.',
-    estado_canales: 'Lo que muestra la página de mantenimiento para cada canal.',
-    mantenimientos: 'Ventanas de mantenimiento con su hora estimada de regreso.',
-    ajustes: 'Valores generales: pago al repartidor por entrega y por recogida, horario, y los correos, teléfonos y redes de la web (se editan en el panel de sistema).',
+    enlaces_registro: 'Enlaces de un solo uso que genera el panel para registrar a un comercio, repartidor o admin (vencen en 24 h). Guarda el hash del token, no el token. Al usarse o anularse se borran: los que quedan son los pendientes, y su historia queda en auditoria.',
+    mantenimientos: 'Mantenimientos programados: qué sitios (web, app, admin), desde cuándo, regreso estimado y mensaje.',
+    ajustes: 'Una fila por cada cosa que se configura: pagos al repartidor, horario, correos, teléfonos, redes y los canales de la página de mantenimiento (con su estado: operativo, intermitente, mantenimiento o caído).',
     auditoria: 'Cada cambio de cualquier tipo en las tablas de datos (crear, editar, borrar), escrito solo por triggers: quién, a qué hora, y al editar solo las columnas que cambiaron (antes y después). Por eso las tablas no tienen "actualizado". También los ingresos.',
   };
 
@@ -84,13 +82,11 @@
     comercios: ['tipo', null],
     pedidos: ['destinatario_nombre', 'tarifa'],
     pedido_eventos: ['motivo', 'ocurrido'],
-    asignaciones: [null, 'ocurrido'],
     evidencias: [null, 'llave'],
     liquidaciones_comercio: [null, 'monto'],
     liquidaciones_repartidor: [null, 'pago_entrega'],
     solicitudes_comercio: ['comercio', 'ip'],
-    enlaces_registro: ['rol', 'token'],
-    estado_canales: ['estado', null],
+    enlaces_registro: ['rol', 'token_hash'],
     mantenimientos: ['sitios', null],
     ajustes: ['valor', 'descripcion'],
     auditoria: [null, 'accion'],

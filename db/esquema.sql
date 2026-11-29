@@ -40,7 +40,7 @@ CREATE TYPE estado_pedido AS ENUM ('por_recoger', 'en_camino', 'entregado', 'no_
 
 -- Motivos de "No entregado" (igual que MOTIVOS en AppWeb)
 -- Lo que se sale del proceso normal (pedido_eventos); lo puede reportar el comercio, el repartidor o el admin
-CREATE TYPE motivo_evento AS ENUM ('no_contesta', 'ausente', 'direccion', 'rechazado', 'comercio_cerrado', 'paquete_no_listo', 'paquete_danado', 'otro');
+CREATE TYPE motivo_evento AS ENUM ('no_contesta', 'ausente', 'direccion_errada', 'rechazado', 'reprogramado', 'no_se_pudo_recoger', 'otro');   -- 'otro' exige nota
 
 CREATE TYPE tipo_comercio AS ENUM ('comercio', 'ecommerce', 'sector_publico');
 -- Estado de cualquier cuenta (comercio, repartidor o admin):
@@ -52,7 +52,8 @@ CREATE TYPE estado_usuario AS ENUM ('activo', 'pausado', 'retirado');
 
 CREATE TYPE estado_solicitud AS ENUM ('nueva', 'contactada', 'convertida', 'descartada');
 CREATE TYPE estado_liquidacion AS ENUM ('borrador', 'aprobada', 'pagada', 'anulada');
-CREATE TYPE estado_canal AS ENUM ('ok', 'warn', 'fail');   -- igual que la página de mantenimiento
+CREATE TYPE estado_canal AS ENUM ('operativo', 'intermitente', 'mantenimiento', 'caido');   -- canales de la página de mantenimiento (ajustes → canales)
+CREATE TYPE sitio AS ENUM ('web', 'app', 'admin');   -- los sitios que se pueden poner en mantenimiento
 
 -- =====================================================================
 --  Utilidades
@@ -251,24 +252,10 @@ CREATE TABLE pedido_eventos (
   motivo      motivo_evento NOT NULL,
   nota        text,                                              -- lo que escribió quien lo reporta
   -- Lo que pone el sistema
-  ocurrido    timestamptz NOT NULL DEFAULT now()                 -- cuándo se reportó
+  ocurrido    timestamptz NOT NULL DEFAULT now(),                -- cuándo se reportó
+  CHECK (motivo <> 'otro' OR coalesce(btrim(nota), '') <> '')   -- si es "otro", hay que explicarlo
 );
 CREATE INDEX pedido_eventos_idx ON pedido_eventos (pedido_id, ocurrido);
-
--- Asignaciones (dato auxiliar): cada vez que cambia quién recoge o quién entrega un pedido queda
--- quién lo tenía, a quién pasó, a qué hora y quién lo hizo. Los vigentes son los de pedidos.
-CREATE TABLE asignaciones (
-  -- Llaves
-  id                   bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  pedido_id            uuid NOT NULL REFERENCES pedidos(id) ON DELETE CASCADE,
-  repartidor_anterior  uuid REFERENCES repartidores(usuario_id), -- quién lo tenía (null = primera asignación)
-  repartidor_nuevo     uuid NOT NULL REFERENCES repartidores(usuario_id), -- a quién pasó
-  hecho_por            uuid REFERENCES usuarios(id),             -- quién lo cambió (null = sistema)
-  -- Lo que pone el sistema
-  tarea                text NOT NULL CHECK (tarea IN ('recoger', 'entregar')),
-  ocurrido             timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX asignaciones_idx ON asignaciones (pedido_id, ocurrido);
 
 -- Evidencia: foto de la entrega o, si no se pudo entregar, de la fachada. Sin firmas.
 -- Son los únicos archivos que maneja LoEntrego por ahora.
@@ -356,36 +343,24 @@ CREATE TABLE solicitudes_comercio (
 );
 CREATE INDEX solicitudes_comercio_estado_idx ON solicitudes_comercio (estado, creado DESC);
 
--- Enlaces de registro que genera el panel: uno por persona (se habla con ella y se le envía)
+-- Enlaces de registro de un solo uso que genera el panel (comercio, repartidor; admin solo desde sistema).
+-- Se guarda el hash del token, nunca el token (el enlace lo lleva). Al usarse o anularse, el enlace
+-- se borra: los que siguen aquí son los pendientes, y su historia (quién lo creó, cuándo se usó) queda en auditoria.
 CREATE TABLE enlaces_registro (
   -- Llaves
   id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   creado_por   uuid NOT NULL REFERENCES usuarios(id),
-  usado_por    uuid UNIQUE REFERENCES usuarios(id),              -- la cuenta que se creó con él (vacío = sin usar); se usa una sola vez
   -- Lo que escribe la persona
-  rol          rol_usuario NOT NULL CHECK (rol IN ('comercio', 'repartidor', 'admin')), -- admin: solo lo genera la cuenta de sistema
-  nota         text,
+  rol          rol_usuario NOT NULL CHECK (rol IN ('comercio', 'repartidor', 'admin')), -- qué cuenta crea; admin: solo lo genera la cuenta de sistema
+  nota         text,                                             -- para quién es (solo la ve quien lo generó)
   -- Lo que pone el sistema
-  token        text NOT NULL UNIQUE DEFAULT translate(encode(gen_random_bytes(18), 'base64'), '+/=', '-_'),
+  token_hash   text NOT NULL UNIQUE,                             -- sha256 del token del enlace
   vence        timestamptz NOT NULL DEFAULT now() + interval '24 hours', -- el panel los da por 24 h
-  revocado_en  timestamptz,
   creado       timestamptz NOT NULL DEFAULT now()
 );
-
 -- =====================================================================
---  9. SISTEMA: estado de canales (página de mantenimiento), ajustes y auditoría
+--  9. SISTEMA: mantenimientos, ajustes (incluye los canales de la página de mantenimiento) y auditoría
 -- =====================================================================
-
--- Lo que muestra la página de mantenimiento (ESTADO en frontend-maintenance/Script.js)
-CREATE TABLE estado_canales (
-  -- Llaves
-  canal        text PRIMARY KEY,                    -- 'App LoEntrego', 'Página web', 'Operación', 'Atención'
-  -- Lo que escribe la persona
-  estado       estado_canal NOT NULL DEFAULT 'ok',
-  texto        text NOT NULL,
-  orden        smallint NOT NULL DEFAULT 0
-  -- Lo que pone el sistema
-);
 
 -- Mantenimientos programados desde el panel de sistema
 CREATE TABLE mantenimientos (
@@ -393,15 +368,16 @@ CREATE TABLE mantenimientos (
   id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   creado_por  uuid REFERENCES usuarios(id),
   -- Lo que escribe la persona
-  sitios      text[] NOT NULL CHECK (sitios <@ ARRAY['web', 'app', 'admin'] AND cardinality(sitios) > 0),
+  sitios      sitio[] NOT NULL CHECK (cardinality(sitios) > 0),
   inicio      timestamptz NOT NULL,
   regreso     timestamptz,                                       -- "Regreso estimado" (data-regreso)
   mensaje     text,
   CHECK (regreso IS NULL OR regreso > inicio)
 );
 
--- Ajustes generales: pagos al repartidor, horario, y los correos, teléfonos y redes que muestra la web
--- (se editan en el panel de sistema → Contacto y redes)
+-- Ajustes: una fila por cada cosa que se configura (la clave dice qué es; el valor, en JSON, su contenido).
+-- pagos al repartidor, horario, correos, teléfonos, redes y los canales de la página de mantenimiento
+-- (canales: [{"canal": "App LoEntrego", "estado": "operativo", "texto": "Activa"}, …] en el orden en que se ven).
 CREATE TABLE ajustes (
   -- Llaves
   clave        text PRIMARY KEY,                    -- 'correos', 'telefonos', 'redes', 'pago_entrega'…
@@ -415,6 +391,20 @@ CREATE TABLE ajustes (
 -- La llenan solos los triggers de la sección 13; el backend solo registra los ingresos ('ingresar').
 -- Quién: el backend lo dice en cada transacción con  SET LOCAL app.usuario_id = '<uuid>'  (y app.ip);
 -- si no lo dice, queda vacío = lo hizo el sistema. Al editar se guardan solo las columnas que cambiaron.
+-- Los canales solo aceptan los estados de estado_canal
+CREATE FUNCTION ajustes_validar() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.clave = 'canales' THEN
+    IF jsonb_typeof(NEW.valor) <> 'array' THEN RAISE EXCEPTION 'canales debe ser una lista'; END IF;
+    PERFORM (c ->> 'estado')::estado_canal FROM jsonb_array_elements(NEW.valor) c;   -- falla si un estado no existe
+    IF EXISTS (SELECT 1 FROM jsonb_array_elements(NEW.valor) c WHERE coalesce(c ->> 'canal', '') = '' OR coalesce(c ->> 'texto', '') = '') THEN
+      RAISE EXCEPTION 'Cada canal necesita nombre y texto';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER t_ajustes_validar BEFORE INSERT OR UPDATE ON ajustes FOR EACH ROW EXECUTE FUNCTION ajustes_validar();
+
 CREATE TABLE auditoria (
   -- Llaves
   id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -476,23 +466,6 @@ BEGIN
   RETURN NEW;
 END $$;
 CREATE TRIGGER t_pedidos_crear BEFORE INSERT ON pedidos FOR EACH ROW EXECUTE FUNCTION pedido_al_crear();
-
--- Asignaciones automáticas
-CREATE FUNCTION pedido_registrar() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  IF NEW.repartidor_recoge_id IS NOT NULL AND (TG_OP = 'INSERT' OR NEW.repartidor_recoge_id IS DISTINCT FROM OLD.repartidor_recoge_id) THEN
-    INSERT INTO asignaciones (pedido_id, tarea, repartidor_anterior, repartidor_nuevo, hecho_por)
-    VALUES (NEW.id, 'recoger', CASE WHEN TG_OP = 'UPDATE' THEN OLD.repartidor_recoge_id END, NEW.repartidor_recoge_id,
-            nullif(current_setting('app.usuario_id', true), '')::uuid);
-  END IF;
-  IF NEW.repartidor_entrega_id IS NOT NULL AND (TG_OP = 'INSERT' OR NEW.repartidor_entrega_id IS DISTINCT FROM OLD.repartidor_entrega_id) THEN
-    INSERT INTO asignaciones (pedido_id, tarea, repartidor_anterior, repartidor_nuevo, hecho_por)
-    VALUES (NEW.id, 'entregar', CASE WHEN TG_OP = 'UPDATE' THEN OLD.repartidor_entrega_id END, NEW.repartidor_entrega_id,
-            nullif(current_setting('app.usuario_id', true), '')::uuid);
-  END IF;
-  RETURN NULL;
-END $$;
-CREATE TRIGGER t_pedidos_registrar AFTER INSERT OR UPDATE ON pedidos FOR EACH ROW EXECUTE FUNCTION pedido_registrar();
 
 -- El estado solo avanza en orden y los estados finales no se reabren. Al cerrar se marca cerrado_en.
 --   por_recoger → en_camino | cancelado        en_camino → entregado | no_entregado
@@ -677,8 +650,9 @@ FROM l JOIN c ON c.id = l.id;
 --  13. AUDITORÍA AUTOMÁTICA
 --  Un trigger por tabla de datos escribe en auditoria cada INSERT (crear), UPDATE (editar)
 --  y DELETE (borrar). No se auditan las tablas que ya son un historial: pedido_eventos,
---  asignaciones, sesiones, intentos_ingreso y la misma auditoria.
---  Los cambios de estado de un pedido (quién lo pasó a en camino, entregado…) salen de aquí.
+--  sesiones, intentos_ingreso y la misma auditoria.
+--  Los cambios de un pedido salen de aquí: de estado (quién lo pasó a en camino, entregado…) y de
+--  repartidor (quién recogía o entregaba antes, a quién pasó, quién lo cambió y cuándo).
 -- =====================================================================
 CREATE FUNCTION auditar() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
@@ -714,7 +688,7 @@ BEGIN
   FOR t IN SELECT * FROM (VALUES
     ('usuarios', 'id'), ('repartidores', 'usuario_id'), ('comercios', 'id'), ('areas', 'id'), ('zonas', 'id'),
     ('pedidos', 'id'), ('evidencias', 'id'), ('liquidaciones_comercio', 'id'), ('liquidaciones_repartidor', 'id'),
-    ('solicitudes_comercio', 'id'), ('enlaces_registro', 'id'), ('estado_canales', 'canal'),
+    ('solicitudes_comercio', 'id'), ('enlaces_registro', 'id'),
     ('mantenimientos', 'id'), ('ajustes', 'clave')) v(tabla, llave)
   LOOP
     EXECUTE format('CREATE TRIGGER t_%s_auditar AFTER INSERT OR UPDATE OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION auditar(%L)', t.tabla, t.tabla, t.llave);
