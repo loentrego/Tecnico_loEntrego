@@ -4,7 +4,8 @@
 #  Antes, en Namecheap (Advanced DNS), 4 registros A → IP del VPS: @, www, app, admin.
 #  Uso (como root, en un servidor recién creado, con la carpeta vps/ completa):
 #     DOMINIO=loentrego.com CORREO=contacto@loentrego.com PASO_TECNICO='la clave técnica' bash instalar.sh
-#  (PASO_TECNICO: la misma clave del usuario tecnico; habilita el acceso durante el mantenimiento)
+#  (PASO_TECNICO: la misma clave del usuario tecnico; con ella el equipo entra aunque los sitios estén en mantenimiento.
+#   Los 3 sitios arrancan en mantenimiento.)
 #  Es idempotente: se puede correr de nuevo sin romper nada.
 # =====================================================================
 set -euo pipefail
@@ -61,6 +62,11 @@ echo 'despliegue ALL=(root) NOPASSWD: /usr/bin/systemctl restart loentrego-api' 
 chmod 440 /etc/sudoers.d/loentrego-despliegue
 # Mantenimiento por sitio: touch /srv/loentrego/mantenimiento/app.on (web.on, admin.on)
 chown root:despliegue /srv/loentrego/mantenimiento && chmod 775 /srv/loentrego/mantenimiento
+# Primera instalación: los 3 sitios arrancan en mantenimiento ("Volvemos pronto") y el equipo entra
+# con la clave (botón "Equipo" de esa página). Para abrir al público: rm /srv/loentrego/mantenimiento/*.on
+if [ ! -e /srv/loentrego/.instalado ]; then
+  touch /srv/loentrego/mantenimiento/{web,app,admin}.on && touch /srv/loentrego/.instalado
+fi
 
 paso "PostgreSQL 16 + PostGIS 3 (repositorio oficial de PostgreSQL) y GDAL (ogr2ogr)"
 # El repositorio oficial da la versión 16 tanto en Ubuntu 22.04 como en 24.04
@@ -119,7 +125,7 @@ systemctl enable loentrego-api   # se inicia cuando el código esté en /srv/loe
 paso "Nginx + Certbot (HTTPS de Let's Encrypt con renovación automática)"
 apt-get install -y -q nginx certbot python3-certbot-nginx
 DIR="$(cd "$(dirname "$0")" && pwd)"
-# Pase técnico para entrar durante el mantenimiento (/_mantenimiento/acceso/): solo se guarda el hash.
+# Pase técnico para entrar durante el mantenimiento (botón "Equipo" de la página): solo se guarda el hash.
 # Con PASO_TECNICO=… se crea o se cambia; sin él, se deja como esté (o cerrado si no existe).
 if [ -n "${PASO_TECNICO:-}" ]; then
   H=$(printf '%s' "loentrego-paso:$PASO_TECNICO" | sha256sum | cut -d' ' -f1)
