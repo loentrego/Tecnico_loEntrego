@@ -21,15 +21,18 @@ INSERT INTO ajustes (clave, valor, descripcion) VALUES
   ('redes',     '{"instagram":"https://instagram.com/loentrego","facebook":"https://facebook.com/loentrego"}', 'Redes sociales'),
   ('canales',   '[{"canal":"App LoEntrego","estado":"operativo","texto":"Activa"},{"canal":"Página web","estado":"operativo","texto":"Activa"},{"canal":"Operación","estado":"operativo","texto":"Funcionando"},{"canal":"Atención","estado":"operativo","texto":"Correo activo"}]', 'Canales de la página de mantenimiento, en el orden en que se ven');
 
--- Usuarios de prueba (los mismos de la demo). ¡Cambiar las claves en producción!
-INSERT INTO usuarios (rol, usuario, clave_hash, nombre, celular) VALUES
-  ('admin',      'admin',      crypt('admin123',  gen_salt('bf')), 'Administrador general', '3000000001'),
-  ('sistema',    'sistema',    crypt('sistema123', gen_salt('bf')), 'Cuenta técnica',        '3000000002'),
-  ('comercio',   'demo',       crypt('demo123',   gen_salt('bf')), 'Tienda Demo',           '3001112233'),
-  ('repartidor', 'repartidor', crypt('reparto123', gen_salt('bf')), 'Carlos Repartidor',    '3104445566');
+-- Logísticas (LoEntrego es la 1)
+INSERT INTO logisticas (nombre) VALUES ('LoEntrego');
 
-INSERT INTO comercios (id, tipo, direccion, detalle)   -- zona_id: se pone cuando se carguen las zonas
-SELECT id, 'ecommerce', 'Calle 80 #15-20', 'Bodega' FROM usuarios WHERE usuario = 'demo';
+-- Usuarios de prueba (los mismos de la demo). ¡Cambiar las claves en producción!
+INSERT INTO usuarios (rol, usuario, clave_hash, nombre, celular, logistica_id) VALUES
+  ('admin',      'admin',      crypt('admin123',  gen_salt('bf')), 'Administrador general', '3000000001', 1),
+  ('sistema',    'sistema',    crypt('sistema123', gen_salt('bf')), 'Cuenta técnica',        '3000000002', NULL),
+  ('comercio',   'demo',       crypt('demo123',   gen_salt('bf')), 'Tienda Demo',           '3001112233', NULL),
+  ('repartidor', 'repartidor', crypt('reparto123', gen_salt('bf')), 'Carlos Repartidor',    '3104445566', NULL);
+
+INSERT INTO comercios (id, admin_id, tipo, direccion, detalle)   -- zona_id: se pone cuando se carguen las zonas
+SELECT c.id, a.id, 'ecommerce', 'Calle 80 #15-20', 'Bodega' FROM usuarios c, usuarios a WHERE c.usuario = 'demo' AND a.usuario = 'admin';
 
 INSERT INTO repartidores (usuario_id, documento, prefijo, contacto_emergencia_nombre, contacto_emergencia_celular)
 SELECT id, '1012345678', 'CRE', 'Contacto de prueba', '3109876543' FROM usuarios WHERE usuario = 'repartidor';

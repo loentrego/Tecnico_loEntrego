@@ -11,7 +11,7 @@
 
   // ---------- Áreas: cómo se agrupan las tablas ----------
   const AREAS = [
-    { id: 'acceso', nombre: 'Acceso', color: '#3422A8', tablas: ['usuarios', 'comercios', 'repartidores', 'sesiones', 'intentos_ingreso'], txt: 'Quién entra y con qué rol: la cuenta (usuarios) y los datos propios del comercio o del repartidor. Sus métricas se calculan de los pedidos.' },
+    { id: 'acceso', nombre: 'Acceso', color: '#3422A8', tablas: ['logisticas', 'usuarios', 'comercios', 'repartidores', 'sesiones', 'intentos_ingreso'], txt: 'Quién entra y con qué rol: la cuenta (usuarios) y los datos propios del comercio o del repartidor. Sus métricas se calculan de los pedidos.' },
     { id: 'territorio', nombre: 'Territorio', color: '#2160C4', tablas: ['areas', 'zonas'], txt: 'Áreas de cobertura con su tarifa, y las zonas de reparto de cada repartidor. No se guardan coordenadas: el pedido guarda su zona.' },
     { id: 'pedidos', nombre: 'Pedidos', color: '#B5DB2E', tablas: ['pedidos', 'pedido_eventos', 'evidencias'], txt: 'El centro: cada pedido, lo que se salió de lo normal (eventos) y la foto de la entrega.' },
     { id: 'dinero', nombre: 'Dinero', color: '#FF8A1F', tablas: ['liquidaciones_comercio', 'liquidaciones_repartidor'], txt: 'Liquidación de comercios (cobrado menos envíos) y de repartidores (cobrado menos su pago). Solo entran pedidos cerrados; cada pedido queda marcado al liquidarse, así nunca entra dos veces.' },
@@ -23,12 +23,13 @@
 
   // ---------- Qué guarda cada tabla ----------
   const DESC = {
+    logisticas: 'Las empresas de logística (LoEntrego también es logística de logísticas). Cada admin pertenece a una; varios admins pueden ser de la misma. La crea la cuenta de sistema.',
     usuarios: 'Las cuentas de acceso: admin, comercio o repartidor. El comercio es solo su cuenta, sin dueño ni responsable. Aquí están el usuario, la clave (hash), el nombre, el celular, el correo y las fechas; comercios y repartidores no los repiten.',
     sesiones: 'Una por dispositivo, con el hash del token de refresco. Todas se cierran a las 2:00 a. m. hora de Colombia (sale de creado, con cierre_sesion); revocado_en es si alguien la cerró antes.',
     intentos_ingreso: 'Cada intento de entrar, exitoso o no (para frenar fuerza bruta). Es el único registro de ingresos. Se descarga y se borra cada mes.',
     areas: 'Cada lugar donde opera LoEntrego (Bogotá, Funza, Soacha; para crecer se agrega una fila), con su tarifa de envío y su contorno. El pedido copia la tarifa al crearse.',
     zonas: 'Las zonas que se dibujan en el panel, cada una con un solo repartidor. Activa la cambia solo la cuenta de sistema; una zona inactiva no recibe pedidos. El contorno es un polígono PostGIS en una sola columna (se envía y se recibe como GeoJSON). Se borran sin más: el historial queda en auditoria.',
-    comercios: 'Comercios, ecommerce y entidades públicas que envían con LoEntrego: su punto de recogida y la zona donde cae (así se sabe qué repartidor recoge).',
+    comercios: 'Comercios, ecommerce y entidades públicas que envían con LoEntrego: su punto de recogida y la zona donde cae (así se sabe qué repartidor recoge). Cada uno tiene un admin asignado, y de ese admin sale su logística.',
     repartidores: 'Datos del repartidor: cédula de ciudadanía (solo el número, no se valida por sistema), prefijo de sus guías y su contador, estado y contacto de emergencia. Empieza el día que se registra (usuarios.creado): el admin ya habló con él antes de enviarle el enlace.',
     pedidos: 'Cada envío: destinatario, dirección, cobro contraentrega, tarifa, estado y dos repartidores: el que lo recoge (zona del comercio) y el que lo entrega (zona del destinatario); pueden ser el mismo.',
     pedido_eventos: 'Todo lo que se sale del proceso normal de un pedido, lo reporte el comercio, el repartidor o el admin: quién avisó, el motivo, su nota y cuándo. Cada intento de entrega fallido es un evento. El estado no va aquí: está en pedidos, y sus cambios (quién y cuándo) en auditoria.',
@@ -73,6 +74,7 @@
   // Orden de las columnas en cada tabla: llaves → lo que escribe la persona → lo que pone el sistema.
   // Aquí va la primera columna de cada uno de los dos últimos grupos (null = la tabla no tiene ese grupo).
   const GRUPOS = {
+    logisticas: ['nombre', 'creado'],
     usuarios: ['usuario', 'rol'],
     sesiones: [null, 'token_hash'],
     intentos_ingreso: ['usuario', 'exitoso'],

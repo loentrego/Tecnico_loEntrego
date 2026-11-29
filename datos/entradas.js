@@ -577,12 +577,19 @@ window.ENTRADAS = (() => {
             ['botón (fila)', 'Cada comercio', 'id', 'Abre la ficha', 'ficha'],
             ['botón (fila)', 'Cada repartidor', 'id', 'Abre la ficha', 'ficha'],
             ['tarjetas', 'Estadísticas de cada uno', '—', 'Solo lectura', 'comercios'],
+            ['lista (select)', 'Admin asignado (en la ficha del comercio)', 'admin_id', 'Admins de cualquier logística; de ahí sale la logística del comercio', 'comercio-admin'],
           ],
           llamadas: [
             {
               id: 'comercios', nombre: 'Lista de comercios', metodo: 'GET', ruta: '/api/admin/comercios?periodo=', auth,
               cuando: 'Al entrar a Comercios.', envia: null,
-              recibe: [['comercios[]', 'FichaComercio', true, null, '']], tablas: 'v_comercios', errores: [],
+              recibe: [['comercios[]', 'FichaComercio', true, null, 'Con admin y logística']], tablas: 'v_comercios', errores: [],
+            },
+            {
+              id: 'comercio-admin', nombre: 'Asignar admin al comercio', metodo: 'PATCH', ruta: '/api/admin/comercios/:id', auth,
+              cuando: 'Al elegir otro admin en la ficha del comercio.', envia: [['admin_id', 'uuid', true, '93620dff…', 'Debe ser una cuenta admin']],
+              recibe: [['admin', 'texto', true, 'Pedro', ''], ['logistica', 'texto', true, 'Rápido Express', 'La del admin']],
+              tablas: 'comercios (admin_id), auditoria', errores: [['422', 'No es una cuenta admin']],
             },
             {
               id: 'repartidores', nombre: 'Lista de repartidores', metodo: 'GET', ruta: '/api/admin/repartidores?periodo=', auth,
@@ -807,8 +814,8 @@ window.ENTRADAS = (() => {
             },
             {
               id: 'sistema-admins', nombre: 'Administradores y sus enlaces', metodo: 'POST', ruta: '/api/sistema/admins/enlaces (GET /api/sistema/admins · DELETE /api/sistema/admins/enlaces/:id)', auth: 'Token (rol sistema)',
-              cuando: 'Al generar o anular un enlace (GET al abrir).', envia: [['nota', 'texto', false, 'Laura, coordinadora', 'Solo para quien lo genera']],
-              recibe: [['admins[]', 'lista', true, null, 'nombre · usuario · correo · estado · creado'], ['enlaces[]', 'lista', true, null, 'Sin usar: id · token · nota · vence']],
+              cuando: 'Al generar o anular un enlace (GET al abrir).', envia: [['logistica_id', 'entero', true, 1, 'De qué logística será el admin (1 = LoEntrego)'], ['nota', 'texto', false, 'Laura, coordinadora', 'Solo para quien lo genera']],
+              recibe: [['admins[]', 'lista', true, null, 'nombre · usuario · correo · logística · estado · creado'], ['enlaces[]', 'lista', true, null, 'Sin usar: id · token · nota · vence']],
               tablas: 'enlaces_registro (rol admin), usuarios, auditoria', errores: [],
             },
           ],
@@ -858,7 +865,7 @@ window.ENTRADAS = (() => {
                 ['acepta_datos', 'booleano', true, true, ''],
               ],
               recibe: [['usuario', 'texto', true, 'laespiga', ''], ['rol', 'texto', true, 'comercio', ''], ['mensaje', 'texto', true, 'Tu comercio quedó activo', '']],
-              tablas: 'enlaces_registro (el enlace se borra al usarse), usuarios, comercios',
+              tablas: 'enlaces_registro (el enlace se borra al usarse), usuarios, comercios (admin_id = el admin que generó el enlace)',
               errores: [['409', 'El usuario ya existe (llega en "campos")'], ['410', 'El enlace ya se usó o venció'], ['422', 'Campo inválido']],
             },
           ],
