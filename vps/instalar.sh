@@ -132,6 +132,10 @@ paso "Respaldos: rclone + copia diaria de la base a las 3:15 a. m."
 apt-get install -y -q rclone
 install -m 750 -o "$APP_USER" -g "$APP_USER" "$DIR/respaldo.sh" /srv/loentrego/respaldo.sh
 echo "15 3 * * * $APP_USER /srv/loentrego/respaldo.sh >> /srv/loentrego/logs/respaldo.log 2>&1" > /etc/cron.d/loentrego-respaldo
+# Día 1 de cada mes: el historial (auditoría, ingresos, sesiones y enlaces vencidos) a Markdown y se borra de la base
+mkdir -p /srv/loentrego/archivo && chown "$APP_USER":"$APP_USER" /srv/loentrego/archivo
+install -m 750 -o "$APP_USER" -g "$APP_USER" "$DIR/archivar.sh" /srv/loentrego/archivar.sh
+echo "40 3 1 * * $APP_USER /srv/loentrego/archivar.sh >> /srv/loentrego/logs/archivo.log 2>&1" > /etc/cron.d/loentrego-archivo
 
 paso "Rotación de logs de la app"
 cat > /etc/logrotate.d/loentrego <<'ROT'

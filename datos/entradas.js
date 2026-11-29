@@ -325,10 +325,10 @@ window.ENTRADAS = (() => {
               tablas: 'pedidos', errores: [],
             },
             {
-              id: 'cancelar-pedido', nombre: 'Eliminar (cancelar) pedido', metodo: 'POST', ruta: '/api/pedidos/:id/cancelar', auth,
-              cuando: 'Al confirmar "Eliminar pedido". No se borra: queda en estado cancelado.', envia: null,
-              recibe: [['id', 'uuid', true, 'a41f…', ''], ['estado', 'texto', true, 'cancelado', '']],
-              tablas: 'pedidos (+ auditoria)', errores: [['409', 'Ya va en camino: no se puede cancelar']],
+              id: 'cancelar-pedido', nombre: 'Eliminar pedido', metodo: 'DELETE', ruta: '/api/pedidos/:id', auth,
+              cuando: 'Al confirmar "Eliminar pedido". Solo mientras está por recoger: se borra (queda en auditoria). Desde que sale en camino la base no lo deja borrar.', envia: null,
+              recibe: [['ok', 'booleano', true, true, '']],
+              tablas: 'pedidos (+ auditoria)', errores: [['409', 'Ya va en camino: no se puede borrar']],
             },
           ],
         },
@@ -983,8 +983,8 @@ window.ENTRADAS = (() => {
   const EXTRA = [
     ['GET', '/api/salud', 'Monitoreo', 'Responde si la API y la base están arriba.', '—'],
     ['POST', '/api/refrescar', 'AppWeb · Panel', 'Cambia el token de refresco por uno nuevo cuando el de acceso vence.', 'sesiones'],
-    ['POST', '/api/admin/liquidaciones/comercios', 'Admin', 'Hace el corte de un comercio: la base calcula el monto con sus pedidos entregados desde el corte anterior (no se deja si tiene pedidos en curso). Luego se marca como pagado.', 'liquidaciones_comercio, v_liquidaciones_comercio'],
-    ['POST', '/api/admin/liquidaciones/repartidores', 'Admin', 'Hace el corte de un repartidor: sus entregas, sus recogidas y el efectivo cobrado salen de los pedidos (lo que entrega se revisa a mano en bodega).', 'liquidaciones_repartidor, v_liquidaciones_repartidor'],
+    ['POST', '/api/admin/liquidaciones/comercios', 'Admin', 'Hace el corte de un comercio: la base toma sus pedidos cerrados sin liquidar, los marca y guarda cuántos y el monto. Luego se marca como pagada (pagada_en).', 'liquidaciones_comercio, pedidos (liquidado_comercio)'],
+    ['POST', '/api/admin/liquidaciones/repartidores', 'Admin', 'Hace el corte de un repartidor: la base toma sus pedidos cerrados sin liquidar (entregas y recogidas), los marca y guarda las cuentas con las tarifas de ajustes. Se revisa a mano en bodega.', 'liquidaciones_repartidor, pedidos (liquidado_recoge, liquidado_entrega), ajustes'],
     ['PUT', '/api/admin/canales', 'Admin', 'Cambia lo que muestra la página de mantenimiento.', 'ajustes (canales), mantenimientos'],
   ];
 

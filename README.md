@@ -19,6 +19,7 @@ mantenimiento). Abre `index.html` para verla.
 | `vps/nginx-comun.conf`, `vps/nginx-api.conf` | Lo común a los sitios (encabezados, caché, página de mantenimiento) y el paso de `/api` a la API. |
 | `github/desplegar-frontend.yml` | Plantilla de GitHub Actions: con cada push a `main` copia el frontend a su carpeta en el VPS. |
 | `vps/respaldo.sh` | Respaldo diario de la base (14 días locales + copia cifrada con rclone). |
+| `vps/archivar.sh` | El día 1 de cada mes descarga en Markdown el historial del mes anterior (auditoría, intentos de ingreso, sesiones cerradas y enlaces vencidos) y lo borra de la base. Copia en `/srv/loentrego/archivo/AAAA-MM/` y en la nube si hay rclone. |
 
 ## Infraestructura
 

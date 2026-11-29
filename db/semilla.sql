@@ -23,8 +23,8 @@ INSERT INTO ajustes (clave, valor, descripcion) VALUES
 
 -- Usuarios de prueba (los mismos de la demo). ¡Cambiar las claves en producción!
 INSERT INTO usuarios (rol, usuario, clave_hash, nombre, celular) VALUES
-  ('admin',      'admin',      crypt('admin123',  gen_salt('bf')), 'Administrador general', NULL),
-  ('sistema',    'sistema',    crypt('sistema123', gen_salt('bf')), 'Cuenta técnica',        NULL),
+  ('admin',      'admin',      crypt('admin123',  gen_salt('bf')), 'Administrador general', '3000000001'),
+  ('sistema',    'sistema',    crypt('sistema123', gen_salt('bf')), 'Cuenta técnica',        '3000000002'),
   ('comercio',   'demo',       crypt('demo123',   gen_salt('bf')), 'Tienda Demo',           '3001112233'),
   ('repartidor', 'repartidor', crypt('reparto123', gen_salt('bf')), 'Carlos Repartidor',    '3104445566');
 

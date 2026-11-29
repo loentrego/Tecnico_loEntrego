@@ -14,7 +14,7 @@
     { id: 'acceso', nombre: 'Acceso', color: '#3422A8', tablas: ['usuarios', 'comercios', 'repartidores', 'sesiones', 'intentos_ingreso'], txt: 'Quién entra y con qué rol: la cuenta (usuarios) y los datos propios del comercio o del repartidor. Sus métricas se calculan de los pedidos.' },
     { id: 'territorio', nombre: 'Territorio', color: '#2160C4', tablas: ['areas', 'zonas'], txt: 'Áreas de cobertura con su tarifa, y las zonas de reparto de cada repartidor. No se guardan coordenadas: el pedido guarda su zona.' },
     { id: 'pedidos', nombre: 'Pedidos', color: '#B5DB2E', tablas: ['pedidos', 'pedido_eventos', 'evidencias'], txt: 'El centro: cada pedido, lo que se salió de lo normal (eventos) y la foto de la entrega.' },
-    { id: 'dinero', nombre: 'Dinero', color: '#FF8A1F', tablas: ['liquidaciones_comercio', 'liquidaciones_repartidor'], txt: 'Liquidación de comercios (cobrado menos envíos) y de repartidores (cobrado menos su pago). Cada liquidación es un corte: entran los pedidos cerrados desde el corte anterior. Los montos no se guardan, salen de los pedidos (v_liquidaciones_comercio y v_liquidaciones_repartidor).' },
+    { id: 'dinero', nombre: 'Dinero', color: '#FF8A1F', tablas: ['liquidaciones_comercio', 'liquidaciones_repartidor'], txt: 'Liquidación de comercios (cobrado menos envíos) y de repartidores (cobrado menos su pago). Solo entran pedidos cerrados; cada pedido queda marcado al liquidarse, así nunca entra dos veces.' },
     { id: 'captacion', nombre: 'Captación', color: '#C3B9FF', tablas: ['solicitudes_comercio'], txt: 'Lo que llega del formulario Únete de la web (el único formulario de la web). Los repartidores no se postulan: se habla con ellos y se les envía el enlace.' },
     { id: 'sistema', nombre: 'Sistema', color: '#5D5889', tablas: ['enlaces_registro', 'auditoria', 'mantenimientos', 'ajustes'], txt: 'Registros del sistema: enlaces de registro pendientes, auditoría (todo cambio, incluidos los de repartidor de un pedido), mantenimientos y ajustes (con los canales de la página de mantenimiento).' },
   ];
@@ -25,7 +25,7 @@
   const DESC = {
     usuarios: 'Las cuentas de acceso: admin, comercio o repartidor. El comercio es solo su cuenta, sin dueño ni responsable. Aquí están el usuario, la clave (hash), el nombre, el celular, el correo y las fechas; comercios y repartidores no los repiten.',
     sesiones: 'Una por dispositivo, con el hash del token de refresco. Todas se cierran a las 2:00 a. m. hora de Colombia (sale de creado, con cierre_sesion); revocado_en es si alguien la cerró antes.',
-    intentos_ingreso: 'Cada intento de inicio de sesión, exitoso o no. Sirve para bloquear fuerza bruta.',
+    intentos_ingreso: 'Cada intento de entrar, exitoso o no (para frenar fuerza bruta). Es el único registro de ingresos. Se descarga y se borra cada mes.',
     areas: 'Cada lugar donde opera LoEntrego (Bogotá, Funza, Soacha; para crecer se agrega una fila), con su tarifa de envío y su contorno. El pedido copia la tarifa al crearse.',
     zonas: 'Las zonas que se dibujan en el panel, cada una con un solo repartidor. Activa la cambia solo la cuenta de sistema; una zona inactiva no recibe pedidos. El contorno es un polígono PostGIS en una sola columna (se envía y se recibe como GeoJSON). Se borran sin más: el historial queda en auditoria.',
     comercios: 'Comercios, ecommerce y entidades públicas que envían con LoEntrego: su punto de recogida y la zona donde cae (así se sabe qué repartidor recoge).',
@@ -33,13 +33,13 @@
     pedidos: 'Cada envío: destinatario, dirección, cobro contraentrega, tarifa, estado y dos repartidores: el que lo recoge (zona del comercio) y el que lo entrega (zona del destinatario); pueden ser el mismo.',
     pedido_eventos: 'Todo lo que se sale del proceso normal de un pedido, lo reporte el comercio, el repartidor o el admin: quién avisó, el motivo, su nota y cuándo. Cada intento de entrega fallido es un evento. El estado no va aquí: está en pedidos, y sus cambios (quién y cuándo) en auditoria.',
     evidencias: 'Foto de la entrega (o de la fachada si no se pudo entregar); no hay firmas ni tipos. Solo guarda dónde está la foto (llave): tamaño y formato los sabe el almacenamiento, y el backend revisa al subirla que sea JPG, PNG o WebP de máximo 8 MB.',
-    liquidaciones_comercio: 'Un corte de cuentas con un comercio: el monto (lo cobrado menos los envíos de sus pedidos entregados desde el corte anterior, lo calcula la base al crearlo), quién lo hizo, cuándo y si ya se pagó. Negativo = el comercio debe.',
-    liquidaciones_repartidor: 'Un corte de cuentas con un repartidor: quién lo hizo, cuándo, si ya se pagó y la tarifa de pago vigente. Sus entregas ($5.000 c/u), recogidas que no entregó él ($3.000 c/u) y el efectivo que cobró salen de los pedidos. Todo lo hace el sistema; lo que entrega en efectivo se revisa a mano en bodega.',
+    liquidaciones_comercio: 'Un corte con un comercio: la base toma sus pedidos cerrados sin liquidar, los marca en el pedido y guarda cuántos fueron y el monto (cobrado menos envíos; negativo = el comercio debe). pagada_en vacío = por pagar.',
+    liquidaciones_repartidor: 'Un corte con un repartidor: la base toma sus pedidos cerrados sin liquidar, los marca y guarda entregas, recogidas que no entregó él, el efectivo que cobró y las tarifas de pago vigentes (de ajustes). Pago y monto (lo que debe entregar) salen de ahí. Se revisa a mano en bodega.',
     solicitudes_comercio: 'Formulario "Únete" de la web: lo que escribió quien quiere ser comercio y en qué va la solicitud. Todavía no hay comercio, así que no apunta a ninguno.',
     enlaces_registro: 'Enlaces de un solo uso que genera el panel para registrar a un comercio, repartidor o admin (vencen en 24 h). Guarda el hash del token, no el token. Al usarse o anularse se borran: los que quedan son los pendientes, y su historia queda en auditoria.',
     mantenimientos: 'Mantenimientos programados: qué sitios (web, app, admin), desde cuándo, regreso estimado y mensaje.',
     ajustes: 'Una fila por cada cosa que se configura: pagos al repartidor, horario, correos, teléfonos, redes y los canales de la página de mantenimiento (con su estado: operativo, intermitente, mantenimiento o caído).',
-    auditoria: 'Cada cambio de cualquier tipo en las tablas de datos (crear, editar, borrar), escrito solo por triggers: quién, a qué hora, y al editar solo las columnas que cambiaron (antes y después). Por eso las tablas no tienen "actualizado". También los ingresos.',
+    auditoria: 'Cada cambio (crear, editar, borrar) en usuarios, comercios, repartidores, pedidos, áreas y zonas, escrito solo por triggers: quién, cuándo y, al editar, solo lo que cambió. Se descarga en Markdown y se borra cada mes.',
   };
 
   // ---------- Portada: cifras ----------
@@ -83,8 +83,8 @@
     pedidos: ['destinatario_nombre', 'tarifa'],
     pedido_eventos: ['motivo', 'ocurrido'],
     evidencias: [null, 'llave'],
-    liquidaciones_comercio: [null, 'monto'],
-    liquidaciones_repartidor: [null, 'pago_entrega'],
+    liquidaciones_comercio: [null, 'pedidos'],
+    liquidaciones_repartidor: [null, 'entregados'],
     solicitudes_comercio: ['comercio', 'ip'],
     enlaces_registro: ['rol', 'token_hash'],
     mantenimientos: ['sitios', null],
