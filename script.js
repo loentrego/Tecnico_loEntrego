@@ -88,7 +88,7 @@
     evidencias: [null, 'llave'],
     liquidaciones_comercio: [null, 'monto'],
     liquidaciones_repartidor: [null, 'pago_entrega'],
-    solicitudes_comercio: ['comercio', 'origen'],
+    solicitudes_comercio: ['comercio', 'ip'],
     enlaces_registro: ['rol', 'token'],
     estado_canales: ['estado', null],
     mantenimientos: ['sitios', null],

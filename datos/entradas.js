@@ -190,7 +190,6 @@ window.ENTRADAS = (() => {
                 ['celular', 'texto', true, '3100000000', 'Solo dígitos (el frontend quita espacios)'],
                 ['pedidos_diarios', 'entero', true, 20, ''],
                 ['mensaje', 'texto', false, 'Vendemos pan y tortas a domicilio', ''],
-                ['origen', 'texto', false, 'web/unete?utm_source=instagram', 'Página y UTM'],
               ],
               recibe: [
                 ['id', 'uuid', true, '5b2e…', ''],

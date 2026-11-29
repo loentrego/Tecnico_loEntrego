@@ -350,7 +350,6 @@ CREATE TABLE solicitudes_comercio (
   pedidos_diarios  int CHECK (pedidos_diarios >= 0),
   mensaje          text,
   -- Lo que pone el sistema
-  origen           text,                                        -- utm / página / referido
   ip               inet,
   estado           estado_solicitud NOT NULL DEFAULT 'nueva',
   creado           timestamptz NOT NULL DEFAULT now()
