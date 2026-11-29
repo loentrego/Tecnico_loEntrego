@@ -114,6 +114,22 @@ BEGIN
 END $$;
 CREATE TRIGGER t_usuarios_rol BEFORE UPDATE OF rol ON usuarios FOR EACH ROW EXECUTE FUNCTION rol_validar();
 
+-- Un admin no se retira mientras tenga comercios: es un caso excepcional (se acuerda en reunión) y
+-- antes sus comercios se reasignan a otro admin o se retiran.
+CREATE FUNCTION admin_retirar() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE n int;
+BEGIN
+  IF NEW.rol = 'admin' AND NEW.estado = 'retirado' AND OLD.estado <> 'retirado' THEN
+    SELECT count(*) INTO n FROM comercios c JOIN usuarios u ON u.id = c.id
+     WHERE c.admin_id = NEW.id AND u.estado <> 'retirado';
+    IF n > 0 THEN
+      RAISE EXCEPTION 'El admin % tiene % comercio(s): reasígnelos a otro admin o retírelos antes', NEW.usuario, n;
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER t_usuarios_admin_retirar BEFORE UPDATE OF estado ON usuarios FOR EACH ROW EXECUTE FUNCTION admin_retirar();
+
 -- Comercios y repartidores no repiten nombre, celular, correo ni fechas: todo eso está en usuarios.
 
 -- Sesiones: un registro por dispositivo con su token de refresco (se guarda el hash, nunca el token).
@@ -224,13 +240,14 @@ CREATE TRIGGER t_areas_activa BEFORE INSERT OR UPDATE ON areas FOR EACH ROW EXEC
 --  5. COMERCIOS
 -- =====================================================================
 -- Punto de recogida: cada comercio tiene uno y el repartidor recoge aquí.
--- zona_id: la zona donde cae su dirección (el backend la ubica con zona_para_punto, sin guardar coordenadas).
--- Si se redibujan o borran zonas, el backend vuelve a ubicar los comercios afectados.
+-- zona_id: la zona donde cae su dirección (el backend la ubica con zona_para_punto, sin guardar coordenadas);
+-- si la dirección está fuera de cobertura, el comercio no se puede registrar. Si se redibujan o borran
+-- zonas, el backend vuelve a ubicar los comercios afectados.
 CREATE TABLE comercios (
   -- Llaves
   id         uuid PRIMARY KEY REFERENCES usuarios(id),   -- el mismo id de su cuenta de acceso (une las dos tablas); no se guarda dueño ni responsable
   admin_id   uuid NOT NULL REFERENCES usuarios(id),   -- el admin que lo atiende (de ahí sale su logística); al registrarse, el que generó el enlace
-  zona_id    integer REFERENCES zonas(id),            -- vacío mientras no haya zonas
+  zona_id    integer NOT NULL REFERENCES zonas(id),   -- su repartidor es el que recoge
   -- Lo que escribe la persona
   tipo       tipo_comercio NOT NULL DEFAULT 'comercio',
   direccion  text NOT NULL,
@@ -245,7 +262,8 @@ CREATE INDEX comercios_admin_idx ON comercios (admin_id);
 -- =====================================================================
 CREATE SEQUENCE pedidos_codigo_seq START 1001;
 
--- La persona (comercio) llena el formulario "Nuevo pedido" de la AppWeb. Al crearlo, el backend pone:
+-- La persona (comercio) llena el formulario "Nuevo pedido" de la AppWeb. Siempre hay repartidor: toda zona
+-- tiene uno (si se pausa, el admin le pasa sus zonas a otro). Al crearlo, el backend pone:
 --   · repartidor_recoge_id: el de la zona del comercio (comercios.zona_id), que lo recoge.
 --   · repartidor_entrega_id y tarifa: con zona_para_punto() sobre la dirección del destinatario
 --     (sin guardar coordenadas), el de esa zona y la tarifa de su área.
@@ -255,8 +273,8 @@ CREATE TABLE pedidos (
   id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   codigo                 text NOT NULL UNIQUE CHECK (codigo ~ '^[A-Z]{3}-[0-9]{7}$'), -- número de guía: lo arma la base al registrar el pedido (CRE-0000042)
   comercio_id            uuid NOT NULL REFERENCES comercios(id), -- quien lo creó (el comercio es su propia cuenta)
-  repartidor_recoge_id   uuid REFERENCES repartidores(usuario_id), -- lo recoge en el comercio
-  repartidor_entrega_id  uuid REFERENCES repartidores(usuario_id), -- lo lleva al destinatario (puede ser el mismo)
+  repartidor_recoge_id   uuid NOT NULL REFERENCES repartidores(usuario_id), -- lo recoge en el comercio (el de la zona del comercio)
+  repartidor_entrega_id  uuid NOT NULL REFERENCES repartidores(usuario_id), -- lo lleva al destinatario (el de su zona; puede ser el mismo)
   -- Lo que escribe la persona
   destinatario_nombre    text NOT NULL,
   destinatario_telefono  text NOT NULL CHECK (destinatario_telefono ~ '^3[0-9]{9}$'), -- solo celular (con WhatsApp), no fijos
@@ -273,15 +291,13 @@ CREATE TABLE pedidos (
   liquidado_comercio     boolean NOT NULL DEFAULT false,         -- ya se le liquidó al comercio (solo lo marca una liquidación)
   liquidado_recoge       boolean NOT NULL DEFAULT false,         -- ya se le pagó la recogida a quien lo recogió
   liquidado_entrega      boolean NOT NULL DEFAULT false,         -- ya se le pagó la entrega a quien lo entregó
-  CHECK (estado IN ('por_recoger', 'cancelado') OR repartidor_recoge_id IS NOT NULL),
-  CHECK (estado <> 'entregado' OR repartidor_entrega_id IS NOT NULL),
   CHECK (estado = 'entregado'                                     -- solo un pedido ENTREGADO se liquida
          OR NOT (liquidado_comercio OR liquidado_recoge OR liquidado_entrega))
 );
 CREATE INDEX pedidos_comercio_idx   ON pedidos (comercio_id, creado DESC);
 CREATE INDEX pedidos_comercio_dia_idx ON pedidos (comercio_id, dia_de(creado));
-CREATE INDEX pedidos_recoge_idx     ON pedidos (repartidor_recoge_id) WHERE repartidor_recoge_id IS NOT NULL;
-CREATE INDEX pedidos_entrega_idx    ON pedidos (repartidor_entrega_id) WHERE repartidor_entrega_id IS NOT NULL;
+CREATE INDEX pedidos_recoge_idx     ON pedidos (repartidor_recoge_id, estado);
+CREATE INDEX pedidos_entrega_idx    ON pedidos (repartidor_entrega_id, estado);
 CREATE INDEX pedidos_por_liq_com_idx ON pedidos (comercio_id) WHERE NOT liquidado_comercio AND estado = 'entregado';
 CREATE INDEX pedidos_jornada_idx     ON pedidos (jornada_de(cerrado_en)) WHERE estado = 'entregado';
 CREATE INDEX pedidos_activos_idx    ON pedidos (estado) WHERE estado IN ('por_recoger', 'en_camino');
@@ -396,7 +412,8 @@ BEGIN
 END $$;
 CREATE TRIGGER t_liquidar_comercio BEFORE INSERT ON liquidaciones_comercio FOR EACH ROW EXECUTE FUNCTION liquidar_comercio();
 
--- Repartidor: se liquida por JORNADA (de 2:00 a. m. a 2:00 a. m.), una vez por jornada, con los pedidos
+-- Repartidor: se liquida por JORNADA (de 2:00 a. m. a 2:00 a. m.), una vez por jornada, al final del día y
+-- solo si no le queda nada asignado sin entregar (o liberado por el admin). Entran los pedidos
 -- ENTREGADOS en esa jornada: $5.000 por cada uno que entregó y $3.000 por cada uno que recogió y
 -- entregó otro (si él mismo lo recoge y lo entrega, solo cuenta la entrega). Lo que debe entregar es el
 -- efectivo de sus entregas menos su pago (se revisa a mano en bodega). El detalle de una liquidación son
@@ -426,6 +443,15 @@ BEGIN
   NEW.pago_entrega  := (SELECT (valor #>> '{}')::numeric FROM ajustes WHERE clave = 'pago_entrega');
   NEW.pago_recogida := (SELECT (valor #>> '{}')::numeric FROM ajustes WHERE clave = 'pago_recogida');
   IF NEW.pago_entrega IS NULL OR NEW.pago_recogida IS NULL THEN RAISE EXCEPTION 'Faltan pago_entrega o pago_recogida en ajustes'; END IF;
+  -- No se liquida si le queda algo asignado: todo debe estar entregado o liberado por el admin
+  -- (reasignado a otro, o cerrado como no entregado)
+  IF EXISTS (SELECT 1 FROM pedidos
+              WHERE (repartidor_entrega_id = NEW.repartidor_id AND estado IN ('por_recoger', 'en_camino'))
+                 OR (repartidor_recoge_id = NEW.repartidor_id AND estado = 'por_recoger')) THEN
+    RAISE EXCEPTION 'El repartidor tiene % pedido(s) sin entregar: que los entregue o que el admin los libere',
+      (SELECT count(*) FROM pedidos WHERE (repartidor_entrega_id = NEW.repartidor_id AND estado IN ('por_recoger', 'en_camino'))
+                                     OR (repartidor_recoge_id = NEW.repartidor_id AND estado = 'por_recoger'));
+  END IF;
   PERFORM set_config('app.liquidando', 'si', true);
   WITH e AS (
     UPDATE pedidos SET liquidado_entrega = true
@@ -485,6 +511,21 @@ CREATE TABLE enlaces_registro (
   creado       timestamptz NOT NULL DEFAULT now(),
   CHECK ((rol = 'admin') = (logistica_id IS NOT NULL))
 );
+-- Enlaces de comercio y repartidor: solo los crea un admin (el comercio queda asignado a ese admin apenas
+-- envía el formulario). Enlaces de admin: solo la cuenta de sistema.
+CREATE FUNCTION enlace_validar() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE quien rol_usuario;
+BEGIN
+  SELECT rol INTO quien FROM usuarios WHERE id = NEW.creado_por;
+  IF NEW.rol = 'admin' AND quien IS DISTINCT FROM 'sistema' THEN
+    RAISE EXCEPTION 'Los enlaces de admin solo los crea la cuenta de sistema';
+  ELSIF NEW.rol <> 'admin' AND quien IS DISTINCT FROM 'admin' THEN
+    RAISE EXCEPTION 'Los enlaces de comercio y repartidor solo los crea un admin';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER t_enlaces_validar BEFORE INSERT ON enlaces_registro FOR EACH ROW EXECUTE FUNCTION enlace_validar();
+
 -- =====================================================================
 --  9. SISTEMA: mantenimientos, ajustes (incluye los canales de la página de mantenimiento) y auditoría
 -- =====================================================================
@@ -557,7 +598,7 @@ CREATE INDEX auditoria_usuario_idx ON auditoria (usuario_id, ocurrido DESC);
 -- Zona para un punto. Solo se entrega dentro de las áreas activas: si el punto cae fuera, no devuelve
 -- nada y el backend le avisa al cliente que está fuera de la zona de cobertura. Dentro de un área, es la
 -- zona activa que lo contiene o, si cae en un hueco entre zonas, la más cercana de esa misma área.
--- Devuelve lo que necesita el pedido: el repartidor de la zona (si está activo) y la tarifa del área.
+-- Devuelve lo que necesita el pedido: el repartidor de la zona (siempre hay uno) y la tarifa del área.
 -- Las coordenadas solo se usan aquí, en el momento: no se guardan.
 CREATE FUNCTION zona_para_punto(lat double precision, lon double precision)
 RETURNS TABLE (id integer, nombre text, dentro boolean, repartidor_id uuid, tarifa numeric) LANGUAGE sql STABLE AS $$
@@ -573,25 +614,23 @@ RETURNS TABLE (id integer, nombre text, dentro boolean, repartidor_id uuid, tari
       WHERE NOT EXISTS (SELECT 1 FROM vivas v2 WHERE ST_Covers(v2.contorno, p.g))
       ORDER BY v.contorno <-> p.g LIMIT 1)
     LIMIT 1)
-  SELECT z.id, z.nombre, z.dentro,
-         (SELECT u.id FROM usuarios u WHERE u.id = z.repartidor_id AND u.estado = 'activo'),
-         z.tarifa
+  SELECT z.id, z.nombre, z.dentro, z.repartidor_id, z.tarifa
   FROM z
 $$;
 
--- Al registrar un pedido: el backend ya trae los repartidores y la tarifa.
--- La base arma el número de guía con el prefijo del que entrega (o, si no hay, del que recoge)
--- + su contador (CRE-0000042). Si no hay ninguno, sale con LOE + secuencia general.
+-- Al registrar un pedido: el backend ya trae los repartidores y la tarifa. Un comercio pausado o
+-- retirado no puede crear pedidos. La base arma el número de guía con el prefijo del que entrega
+-- + su contador (CRE-0000042); si ese repartidor aún no tiene prefijo, sale con LOE + secuencia general.
 CREATE FUNCTION pedido_al_crear() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE pre text; num int;
+DECLARE pre text; num int; est estado_usuario;
 BEGIN
   IF NEW.estado <> 'por_recoger' THEN RAISE EXCEPTION 'Un pedido nuevo empieza en por_recoger'; END IF;
+  SELECT estado INTO est FROM usuarios WHERE id = NEW.comercio_id;
+  IF est <> 'activo' THEN RAISE EXCEPTION 'El comercio está % y no puede crear pedidos', est; END IF;
   IF NEW.codigo IS NULL THEN
-    IF coalesce(NEW.repartidor_entrega_id, NEW.repartidor_recoge_id) IS NOT NULL THEN
-      UPDATE repartidores SET contador_pedidos = contador_pedidos + 1
-       WHERE usuario_id = coalesce(NEW.repartidor_entrega_id, NEW.repartidor_recoge_id) AND prefijo IS NOT NULL
-       RETURNING prefijo, contador_pedidos INTO pre, num;   -- dos pedidos a la vez nunca reciben el mismo número
-    END IF;
+    UPDATE repartidores SET contador_pedidos = contador_pedidos + 1
+     WHERE usuario_id = NEW.repartidor_entrega_id AND prefijo IS NOT NULL
+     RETURNING prefijo, contador_pedidos INTO pre, num;   -- dos pedidos a la vez nunca reciben el mismo número
     IF pre IS NULL THEN pre := 'LOE'; num := nextval('pedidos_codigo_seq'); END IF;
     NEW.codigo := pre || '-' || lpad(num::text, 7, '0');
   END IF;
@@ -682,6 +721,31 @@ SELECT r.usuario_id AS repartidor_id, u.nombre,
 FROM repartidores r
 JOIN usuarios u ON u.id = r.usuario_id AND u.estado = 'activo'
 LEFT JOIN prom pr ON pr.repartidor_id = r.usuario_id;
+
+-- Liquidaciones pendientes: lo entregado que todavía no se ha liquidado (el admin lo ve en Liquidación)
+CREATE VIEW v_por_liquidar_repartidor AS
+WITH t AS (
+  SELECT repartidor_entrega_id AS repartidor_id, jornada_de(cerrado_en) AS jornada, 1 AS entregas, 0 AS recogidas, cobro
+    FROM pedidos WHERE estado = 'entregado' AND NOT liquidado_entrega
+  UNION ALL
+  SELECT repartidor_recoge_id, jornada_de(cerrado_en), 0, 1, 0
+    FROM pedidos WHERE estado = 'entregado' AND NOT liquidado_recoge AND repartidor_recoge_id <> repartidor_entrega_id
+), pago AS (
+  SELECT (SELECT (valor #>> '{}')::numeric FROM ajustes WHERE clave = 'pago_entrega') AS e,
+         (SELECT (valor #>> '{}')::numeric FROM ajustes WHERE clave = 'pago_recogida') AS r
+)
+SELECT t.repartidor_id, u.nombre, t.jornada, sum(t.entregas)::int AS entregados, sum(t.recogidas)::int AS recogidos,
+       sum(t.cobro) AS cobrado, sum(t.entregas) * pago.e + sum(t.recogidas) * pago.r AS pago,
+       sum(t.cobro) - sum(t.entregas) * pago.e - sum(t.recogidas) * pago.r AS monto
+FROM t JOIN usuarios u ON u.id = t.repartidor_id, pago
+GROUP BY t.repartidor_id, u.nombre, t.jornada, pago.e, pago.r;
+
+CREATE VIEW v_por_liquidar_comercio AS
+SELECT p.comercio_id, u.nombre, count(*)::int AS pedidos, min(jornada_de(p.cerrado_en)) AS desde,
+       max(jornada_de(p.cerrado_en)) AS hasta, sum(p.cobro - p.tarifa) AS monto
+FROM pedidos p JOIN usuarios u ON u.id = p.comercio_id
+WHERE p.estado = 'entregado' AND NOT p.liquidado_comercio
+GROUP BY p.comercio_id, u.nombre;
 
 -- =====================================================================
 --  12. MÉTRICAS (se calculan en vivo desde los pedidos: no hay tablas de métricas)

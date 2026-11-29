@@ -990,8 +990,9 @@ window.ENTRADAS = (() => {
   const EXTRA = [
     ['GET', '/api/salud', 'Monitoreo', 'Responde si la API y la base están arriba.', '—'],
     ['POST', '/api/refrescar', 'AppWeb · Panel', 'Cambia el token de refresco por uno nuevo cuando el de acceso vence.', 'sesiones'],
+    ['GET', '/api/admin/liquidaciones/pendientes', 'Admin', 'Lo entregado que falta por liquidar: por repartidor y jornada, y por comercio. Es lo que ve el admin en Liquidación antes de tocar el botón.', 'v_por_liquidar_repartidor, v_por_liquidar_comercio'],
     ['POST', '/api/admin/liquidaciones/comercios', 'Admin', 'Botón "Liquidar" (no es automático): la base toma los pedidos ENTREGADOS del comercio que no se le han liquidado, los marca y guarda cuántos y el monto. Luego se marca como pagada.', 'liquidaciones_comercio, pedidos (liquidado_comercio)'],
-    ['POST', '/api/admin/liquidaciones/repartidores', 'Admin', 'Botón "Liquidar" (no es automático), una vez por repartidor y jornada (2:00 a. m. a 2:00 a. m.): entran sus pedidos ENTREGADOS de esa jornada (entregas y recogidas que entregó otro). Se revisa a mano en bodega.', 'liquidaciones_repartidor (jornada), pedidos (liquidado_recoge, liquidado_entrega), ajustes'],
+    ['POST', '/api/admin/liquidaciones/repartidores', 'Admin', 'Botón \"Liquidar\" (no es automático), al final del día y una vez por jornada (2:00 a. m. a 2:00 a. m.): solo si al repartidor no le queda nada asignado sin entregar (o liberado por el admin). Entran sus pedidos ENTREGADOS de esa jornada. Se revisa a mano en bodega.', 'liquidaciones_repartidor (jornada), pedidos (liquidado_recoge, liquidado_entrega), ajustes'],
     ['PUT', '/api/admin/canales', 'Admin', 'Cambia lo que muestra la página de mantenimiento.', 'ajustes (canales), mantenimientos'],
   ];
 

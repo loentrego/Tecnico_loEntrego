@@ -32,10 +32,14 @@ INSERT INTO usuarios (rol, usuario, clave_hash, nombre, celular, logistica_id) V
   ('comercio',   'demo',       crypt('demo123',   gen_salt('bf')), 'Tienda Demo',           '3001112233', NULL),
   ('repartidor', 'repartidor', crypt('reparto123', gen_salt('bf')), 'Carlos Repartidor',    '3104445566', NULL);
 
-INSERT INTO comercios (id, admin_id, tipo, direccion, detalle)   -- zona_id: se pone cuando se carguen las zonas
-SELECT c.id, a.id, 'ecommerce', 'Calle 80 #15-20', 'Bodega' FROM usuarios c, usuarios a WHERE c.usuario = 'demo' AND a.usuario = 'admin';
-
 INSERT INTO repartidores (usuario_id, documento, prefijo, contacto_emergencia_nombre, contacto_emergencia_celular)
 SELECT id, '1012345678', 'CRE', 'Contacto de prueba', '3109876543' FROM usuarios WHERE usuario = 'repartidor';
+
+-- Zona de prueba: toda Bogotá para el repartidor de prueba (las reales se dibujan en el mapa)
+INSERT INTO zonas (area_id, repartidor_id, nombre, contorno)
+SELECT 1, u.id, 'Zona 1', a.contorno FROM usuarios u, areas a WHERE u.usuario = 'repartidor' AND a.id = 1;
+
+INSERT INTO comercios (id, admin_id, zona_id, tipo, direccion, detalle)
+SELECT c.id, a.id, 1, 'ecommerce', 'Calle 80 #15-20', 'Bodega' FROM usuarios c, usuarios a WHERE c.usuario = 'demo' AND a.usuario = 'admin';
 
 COMMIT;
