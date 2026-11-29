@@ -295,7 +295,7 @@ window.ENTRADAS = (() => {
               ],
               recibe: 'PedidoDetalle',
               tablas: 'pedidos',
-              errores: [['422', 'Campo inválido o dirección que no se pudo ubicar'], ['422', 'La dirección está fuera de la zona de cobertura (zona_para_punto no devuelve nada)'], ['409', 'Fuera del horario de operación']],
+              errores: [['422', 'Campo inválido o dirección que no se pudo ubicar'], ['422', 'La dirección está fuera de la zona de cobertura (tarifa_envio no devuelve nada)'], ['409', 'Fuera del horario de operación']],
             },
           ],
         },
@@ -991,8 +991,8 @@ window.ENTRADAS = (() => {
     ['GET', '/api/salud', 'Monitoreo', 'Responde si la API y la base están arriba.', '—'],
     ['POST', '/api/refrescar', 'AppWeb · Panel', 'Cambia el token de refresco por uno nuevo cuando el de acceso vence.', 'sesiones'],
     ['GET', '/api/admin/liquidaciones/pendientes', 'Admin', 'Lo entregado que falta por liquidar: por repartidor y jornada, y por comercio. Es lo que ve el admin en Liquidación antes de tocar el botón.', 'v_por_liquidar_repartidor, v_por_liquidar_comercio'],
-    ['POST', '/api/admin/liquidaciones/comercios', 'Admin', 'Botón "Liquidar" (no es automático): la base toma los pedidos ENTREGADOS del comercio que no se le han liquidado, los marca y guarda cuántos y el monto. Luego se marca como pagada.', 'liquidaciones_comercio, pedidos (liquidado_comercio)'],
-    ['POST', '/api/admin/liquidaciones/repartidores', 'Admin', 'Botón \"Liquidar\" (no es automático), al final del día y una vez por jornada (2:00 a. m. a 2:00 a. m.): solo si al repartidor no le queda nada asignado sin entregar (o liberado por el admin). Entran sus pedidos ENTREGADOS de esa jornada. Se revisa a mano en bodega.', 'liquidaciones_repartidor (jornada), pedidos (liquidado_recoge, liquidado_entrega), ajustes'],
+    ['POST', '/api/admin/liquidaciones/comercios', 'Admin (con permiso de liquidar)', 'Botón "Liquidar": deja la liquidación de HOY del comercio con sus pedidos entregados en la jornada. No se deja si tiene pedidos de la jornada sin cerrar. Se paga por semana (PATCH pagada_en).', 'liquidaciones_comercio, pedidos (liquidado_comercio)'],
+    ['POST', '/api/admin/liquidaciones/repartidores', 'Admin (con permiso de liquidar)', 'Botón "Liquidar": deja la liquidación de HOY del repartidor (entregas, no entregados con nota, recogidas que llevó otro). No se deja si le queda algo de la jornada sin entregar o liberar. Se paga a diario.', 'liquidaciones_repartidor, pedidos (liquidado_recoge, liquidado_entrega), ajustes'],
     ['PUT', '/api/admin/canales', 'Admin', 'Cambia lo que muestra la página de mantenimiento.', 'ajustes (canales), mantenimientos'],
   ];
 
