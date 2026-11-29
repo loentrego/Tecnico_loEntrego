@@ -82,9 +82,9 @@ window.ENTRADAS = (() => {
       desc: 'Una zona de reparto en GeoJSON (RFC 7946), igual que window.LEMapa.zonasGeoJSON().',
       campos: [
         ['type', 'texto', true, 'Feature', ''],
-        ['id', 'texto', true, 'chapinero', ''],
-        ['properties.nombre', 'texto', true, 'Chapinero', 'Máx. 40 caracteres'],
-        ['properties.area_id', 'texto', true, 'bogota', 'bogota · funza · soacha'],
+        ['id', 'entero', true, 7, 'Lo pone la base (identity)'],
+        ['properties.nombre', 'texto', true, 'Zona 7', 'Máx. 40 caracteres'],
+        ['properties.area_id', 'entero', true, 1, 'id del área (1 Bogotá · 2 Funza · 3 Soacha)'],
         ['properties.repartidor_id', 'uuid', true, 'r1', 'Uno solo, obligatorio'],
         ['geometry.type', 'texto', true, 'Polygon', 'Polygon o MultiPolygon'],
         ['geometry.coordinates', 'lista', true, [[[-74.0571, 4.6203], ['…']]], '[longitud, latitud], WGS84'],
@@ -153,7 +153,7 @@ window.ENTRADAS = (() => {
               envia: null,
               recibe: [
                 ['areas[]', 'lista', true, null, ''],
-                ['areas[].id', 'texto', true, 'bogota', ''],
+                ['areas[].id', 'entero', true, 1, ''],
                 ['areas[].nombre', 'texto', true, 'Bogotá', ''],
                 ['areas[].tarifa', 'entero', true, 10000, 'Tarifa de envío'],
                 ['areas[].activa', 'booleano', true, true, ''],

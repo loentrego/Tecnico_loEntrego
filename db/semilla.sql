@@ -6,11 +6,11 @@
 -- =====================================================================
 BEGIN;
 
--- Áreas de cobertura con su tarifa de envío (hoy $10.000 en las tres)
-INSERT INTO areas (id, nombre, tarifa) VALUES
-  ('bogota', 'Bogotá', 10000),
-  ('funza',  'Funza',  10000),
-  ('soacha', 'Soacha', 10000);
+-- Áreas de cobertura con su tarifa de envío (hoy $10.000 en las tres). Quedan con id 1, 2 y 3.
+INSERT INTO areas (nombre, tarifa) VALUES
+  ('Bogotá', 10000),
+  ('Funza',  10000),
+  ('Soacha', 10000);
 
 -- Lo que muestra la página de mantenimiento
 INSERT INTO estado_canales (canal, estado, texto, orden) VALUES
