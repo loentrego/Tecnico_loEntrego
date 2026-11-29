@@ -52,7 +52,7 @@ window.ENTRADAS = (() => {
         ['zona', 'texto', true, 'bogota', 'Municipio: bogota · funza · soacha'],
         ['cobro', 'entero', true, 45000, 'Pesos. 0 = ya pagado'],
         ['estado', 'texto', true, 'en_camino', 'por_recoger · recogido · en_camino · entregado · no_entregado · cancelado'],
-        ['actualizado', 'fecha-hora', true, '2026-11-23T09:40:00-05:00', ''],
+        ['actualizado', 'fecha-hora', true, '2026-11-23T09:40:00-05:00', 'Hora del último evento (pedido_eventos)'],
       ],
     },
     PedidoDetalle: {
@@ -652,7 +652,7 @@ window.ENTRADAS = (() => {
             },
             {
               id: 'borrar-zona', nombre: 'Eliminar zona', metodo: 'DELETE', ruta: '/api/admin/zonas/:id', auth,
-              cuando: 'Al confirmar "Eliminar zona". Se archiva (archivado_en).', envia: null,
+              cuando: 'Al confirmar "Eliminar zona". Se borra; si tenía comercios, el backend los ubica en la zona que ahora cubre su dirección.', envia: null,
               recibe: [['ok', 'booleano', true, true, '']], tablas: 'zonas, auditoria', errores: [],
             },
             {
@@ -849,7 +849,7 @@ window.ENTRADAS = (() => {
                 ['nombre', 'texto', true, 'Panadería La Espiga', ''],
                 ['tipo', 'texto', true, 'ecommerce', ''],
                 ['direccion', 'texto', true, 'Cra 15 #93-45', ''],
-                ['municipio', 'texto', true, 'funza', '→ comercios.area_id'],
+                ['municipio', 'texto', true, 'funza', 'Ayuda a ubicar la dirección → comercios.zona_id'],
                 ['celular', 'texto', true, '3001234567', 'Solo dígitos'],
                 ['correo', 'texto', true, 'hola@laespiga.co', ''],
                 ['usuario', 'texto', true, 'laespiga', ''],

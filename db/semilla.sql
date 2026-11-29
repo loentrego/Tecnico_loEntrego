@@ -7,10 +7,10 @@
 BEGIN;
 
 -- Áreas de cobertura con su tarifa de envío (hoy $10.000 en las tres)
-INSERT INTO areas (id, nombre, departamento, tarifa) VALUES
-  ('bogota', 'Bogotá', 'Bogotá D.C.',  10000),
-  ('funza',  'Funza',  'Cundinamarca', 10000),
-  ('soacha', 'Soacha', 'Cundinamarca', 10000);
+INSERT INTO areas (id, nombre, tarifa) VALUES
+  ('bogota', 'Bogotá', 10000),
+  ('funza',  'Funza',  10000),
+  ('soacha', 'Soacha', 10000);
 
 -- Lo que muestra la página de mantenimiento
 INSERT INTO estado_canales (canal, estado, texto, orden) VALUES
@@ -34,8 +34,8 @@ INSERT INTO usuarios (rol, usuario, clave_hash, nombre, celular) VALUES
   ('comercio',   'demo',       crypt('demo123',   gen_salt('bf')), 'Tienda Demo',           '3001112233'),
   ('repartidor', 'repartidor', crypt('reparto123', gen_salt('bf')), 'Carlos Repartidor',    '3104445566');
 
-INSERT INTO comercios (id, tipo, direccion, detalle, area_id)
-SELECT id, 'ecommerce', 'Calle 80 #15-20', 'Bodega', 'bogota' FROM usuarios WHERE usuario = 'demo';
+INSERT INTO comercios (id, tipo, direccion, detalle)   -- zona_id: se pone cuando se carguen las zonas
+SELECT id, 'ecommerce', 'Calle 80 #15-20', 'Bodega' FROM usuarios WHERE usuario = 'demo';
 
 INSERT INTO repartidores (usuario_id, documento, prefijo)
 SELECT id, '1012345678', 'CRE' FROM usuarios WHERE usuario = 'repartidor';

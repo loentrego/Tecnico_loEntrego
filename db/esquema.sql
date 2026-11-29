@@ -15,7 +15,7 @@
 --    · Dinero en pesos colombianos, entero (bigint): no hay centavos.
 --    · Fechas con zona horaria (timestamptz). La operación es en America/Bogota.
 --    · Coordenadas WGS84 (SRID 4326). Puntos como geography; polígonos como geometry.
---    · Todo lo que se borra en la app se "archiva" (archivado_en); no se borra la fila.
+--    · Las tablas no guardan "actualizado": cada cambio queda en auditoria (quién, cuándo, antes y después).
 -- =====================================================================
 
 BEGIN;
@@ -52,13 +52,10 @@ CREATE TYPE estado_liquidacion AS ENUM ('borrador', 'aprobada', 'pagada', 'anula
 CREATE TYPE estado_canal AS ENUM ('ok', 'warn', 'fail');   -- igual que la página de mantenimiento
 
 -- =====================================================================
---  Utilidad: "actualizado" se pone solo en cada UPDATE
+--  Utilidades
 -- =====================================================================
 -- Día en Bogotá de una fecha y hora (no depende de la zona horaria del servidor)
 CREATE FUNCTION dia_de(t timestamptz) RETURNS date LANGUAGE sql IMMUTABLE AS $$ SELECT (t AT TIME ZONE 'America/Bogota')::date $$;
-
-CREATE FUNCTION tocar_actualizado() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN NEW.actualizado := now(); RETURN NEW; END $$;
 
 -- =====================================================================
 --  1. USUARIOS Y ACCESO
@@ -76,19 +73,11 @@ CREATE TABLE usuarios (
   rol             rol_usuario NOT NULL,
   estado          estado_usuario NOT NULL DEFAULT 'activo',    -- el único estado: comercios y repartidores no tienen otro
   ultimo_ingreso  timestamptz,
-  creado          timestamptz NOT NULL DEFAULT now(),
-  actualizado     timestamptz NOT NULL DEFAULT now()
+  creado          timestamptz NOT NULL DEFAULT now()
 );
-CREATE TRIGGER t_usuarios_act BEFORE UPDATE ON usuarios FOR EACH ROW EXECUTE FUNCTION tocar_actualizado();
 CREATE INDEX usuarios_nombre_idx ON usuarios (lower(nombre));
 
 -- Comercios y repartidores no repiten nombre, celular, correo ni fechas: todo eso está en usuarios.
--- Si cambia algo de su tabla, se marca la fecha "actualizado" de su usuario.
-CREATE FUNCTION tocar_usuario() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  UPDATE usuarios SET actualizado = now() WHERE id = (to_jsonb(NEW) ->> TG_ARGV[0])::uuid;
-  RETURN NULL;
-END $$;
 
 -- Sesiones: un registro por dispositivo con su token de refresco (se guarda el hash, nunca el token)
 CREATE TABLE sesiones (
@@ -129,7 +118,6 @@ CREATE TABLE areas (
   id            text PRIMARY KEY,                     -- 'bogota', 'funza', 'soacha'
   -- Lo que escribe la persona
   nombre        text NOT NULL,
-  departamento  text NOT NULL,
   tarifa        bigint NOT NULL CHECK (tarifa >= 0),  -- envío en pesos
   activa        boolean NOT NULL DEFAULT true,        -- si hay cobertura
   contorno      geometry(MultiPolygon, 4326)          -- límite del área (PostGIS)
@@ -150,7 +138,6 @@ CREATE TABLE repartidores (
   prefijo                      char(3) UNIQUE CHECK (prefijo ~ '^[A-Z]{3}$' AND prefijo <> 'LOE'), -- código de sus guías: CRE-0000001 (lo asigna el backend al activarlo)
   contador_pedidos             int NOT NULL DEFAULT 0 CHECK (contador_pedidos BETWEEN 0 AND 9999999) -- último número usado en sus guías
 );   -- nombre, celular, correo y fechas: en usuarios
-CREATE TRIGGER t_repartidores_act AFTER UPDATE ON repartidores FOR EACH ROW EXECUTE FUNCTION tocar_usuario('usuario_id');
 
 -- =====================================================================
 --  4. ZONAS (editables en el panel: Mapa → Zonas de reparto)
@@ -166,30 +153,26 @@ CREATE TABLE zonas (
   -- Lo que escribe la persona
   nombre            text NOT NULL,
   capacidad_diaria  int NOT NULL DEFAULT 12 CHECK (capacidad_diaria > 0), -- pedidos al día que aguanta
-  contorno          geometry(MultiPolygon, 4326) NOT NULL,
-  -- Lo que pone el sistema
-  archivado_en      timestamptz,                                 -- se archiva en vez de borrar (los pedidos la siguen nombrando)
-  creado            timestamptz NOT NULL DEFAULT now(),
-  actualizado       timestamptz NOT NULL DEFAULT now()
-);
+  contorno          geometry(MultiPolygon, 4326) NOT NULL
+);   -- se borra sin archivar: nada la nombra (el pedido guarda el repartidor) y el historial queda en auditoria
 CREATE INDEX zonas_contorno_idx ON zonas USING gist (contorno);
-CREATE INDEX zonas_repartidor_idx ON zonas (repartidor_id) WHERE archivado_en IS NULL;
-CREATE TRIGGER t_zonas_act BEFORE UPDATE ON zonas FOR EACH ROW EXECUTE FUNCTION tocar_actualizado();
+CREATE INDEX zonas_repartidor_idx ON zonas (repartidor_id);
 
 -- =====================================================================
 --  5. COMERCIOS
 -- =====================================================================
--- Punto de recogida: cada comercio tiene uno y el repartidor recoge aquí
+-- Punto de recogida: cada comercio tiene uno y el repartidor recoge aquí.
+-- zona_id: la zona donde cae su dirección (el backend la ubica con zona_para_punto, sin guardar coordenadas).
+-- Si se redibujan o borran zonas, el backend vuelve a ubicar los comercios afectados.
 CREATE TABLE comercios (
   -- Llaves
   id         uuid PRIMARY KEY REFERENCES usuarios(id),   -- el mismo id de su cuenta de acceso (une las dos tablas); no se guarda dueño ni responsable
-  area_id    text NOT NULL REFERENCES areas(id),
+  zona_id    text REFERENCES zonas(id),               -- vacío mientras no haya zonas
   -- Lo que escribe la persona
   tipo       tipo_comercio NOT NULL DEFAULT 'comercio',
   direccion  text NOT NULL,
   detalle    text                                        -- local, bodega, piso, a quién preguntar
 );   -- nombre comercial, celular, correo y fechas: en usuarios
-CREATE TRIGGER t_comercios_act AFTER UPDATE ON comercios FOR EACH ROW EXECUTE FUNCTION tocar_usuario('id');
 
 -- =====================================================================
 --  6. PEDIDOS (el corazón)
@@ -206,8 +189,9 @@ CREATE TABLE pedidos (
   comercio_id            uuid NOT NULL REFERENCES comercios(id), -- quien lo creó (el comercio es su propia cuenta)
   repartidor_id          uuid REFERENCES repartidores(usuario_id),
   pedido_origen_id       uuid REFERENCES pedidos(id),            -- reintento de un "no entregado"
-  liquidacion_comercio_id    uuid,                               -- en qué liquidación al comercio entró (llave abajo, en DINERO)
-  liquidacion_repartidor_id  uuid,                               -- en qué liquidación al repartidor entró
+  liquidacion_comercio_id    uuid,                               -- en qué liquidación al comercio entró (llaves abajo, en DINERO)
+  liquidacion_recogida_id    uuid,                               -- se le pagó la recogida ($3.000) a quien lo recogió y no lo entregó
+  liquidacion_entrega_id     uuid,                               -- se le pagó la entrega ($5.000) a quien lo entregó
   -- Lo que escribe la persona
   destinatario_nombre    text NOT NULL,
   destinatario_telefono  text NOT NULL CHECK (destinatario_telefono ~ '^[0-9]{7,10}$'),
@@ -220,7 +204,6 @@ CREATE TABLE pedidos (
   estado                 estado_pedido NOT NULL DEFAULT 'por_recoger', -- el último evento; cambia solo registrando un evento
   intentos               smallint NOT NULL DEFAULT 1 CHECK (intentos >= 1),
   creado                 timestamptz NOT NULL DEFAULT now(),     -- se entrega al día siguiente
-  actualizado            timestamptz NOT NULL DEFAULT now(),
   cerrado_en             timestamptz,                            -- cuando llega a entregado/no_entregado/cancelado
   CHECK (estado = 'por_recoger' OR estado = 'cancelado' OR repartidor_id IS NOT NULL)
 );
@@ -229,7 +212,6 @@ CREATE INDEX pedidos_comercio_dia_idx ON pedidos (comercio_id, dia_de(creado));
 CREATE INDEX pedidos_repartidor_idx ON pedidos (repartidor_id, dia_de(creado)) WHERE repartidor_id IS NOT NULL;
 CREATE INDEX pedidos_activos_idx    ON pedidos (estado) WHERE estado IN ('por_recoger', 'recogido', 'en_camino');
 CREATE INDEX pedidos_dia_idx        ON pedidos (dia_de(creado));
-CREATE TRIGGER t_pedidos_act BEFORE UPDATE ON pedidos FOR EACH ROW EXECUTE FUNCTION tocar_actualizado();
 
 -- Historial: cada cambio de estado con su hora (la "mini-ruta" de la AppWeb)
 -- Para cambiar el estado de un pedido se registra un evento aquí: la base valida el paso
@@ -304,6 +286,9 @@ CREATE TABLE liquidaciones_comercio (
 );
 
 -- Repartidor: cuántos pedidos tuvo, el efectivo que cobró y lo que se le paga por hacerlos.
+-- Un pedido puede entrar en dos liquidaciones de repartidor: la recogida (a quien lo recogió y no lo
+-- entregó: no_entregado, o se pasó a otro) y la entrega (a quien lo entregó). Si el mismo lo recoge y
+-- lo entrega, solo cuenta la entrega. Quién lo recogió sale del evento "recogido" en pedido_eventos.
 -- Lo que debe entregar es lo cobrado menos su pago; recibido es lo que realmente entregó.
 CREATE TABLE liquidaciones_repartidor (
   -- Llaves
@@ -328,10 +313,11 @@ CREATE TABLE liquidaciones_repartidor (
 -- En qué liquidación entró cada pedido
 -- (las columnas están en pedidos, con las llaves; aquí solo se enlazan porque estas tablas van después)
 ALTER TABLE pedidos
-  ADD FOREIGN KEY (liquidacion_comercio_id)   REFERENCES liquidaciones_comercio(id),
-  ADD FOREIGN KEY (liquidacion_repartidor_id) REFERENCES liquidaciones_repartidor(id);
+  ADD FOREIGN KEY (liquidacion_comercio_id) REFERENCES liquidaciones_comercio(id),
+  ADD FOREIGN KEY (liquidacion_recogida_id) REFERENCES liquidaciones_repartidor(id),
+  ADD FOREIGN KEY (liquidacion_entrega_id)  REFERENCES liquidaciones_repartidor(id);
 CREATE INDEX pedidos_sin_liquidar_com_idx ON pedidos (comercio_id) WHERE liquidacion_comercio_id IS NULL AND estado = 'entregado';
-CREATE INDEX pedidos_sin_liquidar_rep_idx ON pedidos (repartidor_id) WHERE liquidacion_repartidor_id IS NULL AND estado IN ('entregado', 'no_entregado');
+CREATE INDEX pedidos_sin_liquidar_ent_idx ON pedidos (repartidor_id) WHERE liquidacion_entrega_id IS NULL AND estado = 'entregado';
 
 -- =====================================================================
 --  8. CAPTACIÓN (web y enlaces del panel)
@@ -353,11 +339,9 @@ CREATE TABLE solicitudes_comercio (
   origen           text,                                        -- utm / página / referido
   ip               inet,
   estado           estado_solicitud NOT NULL DEFAULT 'nueva',
-  creado           timestamptz NOT NULL DEFAULT now(),
-  actualizado      timestamptz NOT NULL DEFAULT now()
+  creado           timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX solicitudes_comercio_estado_idx ON solicitudes_comercio (estado, creado DESC);
-CREATE TRIGGER t_solicitudes_act BEFORE UPDATE ON solicitudes_comercio FOR EACH ROW EXECUTE FUNCTION tocar_actualizado();
 
 -- Enlaces de registro que genera el panel: uno por persona (se habla con ella y se le envía)
 CREATE TABLE enlaces_registro (
@@ -386,11 +370,9 @@ CREATE TABLE estado_canales (
   -- Lo que escribe la persona
   estado       estado_canal NOT NULL DEFAULT 'ok',
   texto        text NOT NULL,
-  orden        smallint NOT NULL DEFAULT 0,
+  orden        smallint NOT NULL DEFAULT 0
   -- Lo que pone el sistema
-  actualizado  timestamptz NOT NULL DEFAULT now()
 );
-CREATE TRIGGER t_canales_act BEFORE UPDATE ON estado_canales FOR EACH ROW EXECUTE FUNCTION tocar_actualizado();
 
 -- Mantenimientos programados desde el panel de sistema
 CREATE TABLE mantenimientos (
@@ -413,10 +395,8 @@ CREATE TABLE ajustes (
   -- Lo que escribe la persona
   valor        jsonb NOT NULL,                      -- lo que se edita en el panel de sistema
   -- Lo que pone el sistema
-  descripcion  text,                                -- nota fija para quien lee la base; el panel no la toca
-  actualizado  timestamptz NOT NULL DEFAULT now()   -- se marca sola en cada cambio
+  descripcion  text                                -- nota fija para quien lee la base; el panel no la toca
 );
-CREATE TRIGGER t_ajustes_act BEFORE UPDATE ON ajustes FOR EACH ROW EXECUTE FUNCTION tocar_actualizado();
 
 -- Auditoría: quién cambió qué (la llena el backend o triggers)
 CREATE TABLE auditoria (
@@ -446,12 +426,12 @@ RETURNS TABLE (id text, nombre text, dentro boolean, repartidor_id uuid, tarifa 
   WITH p AS (SELECT ST_SetSRID(ST_MakePoint(lon, lat), 4326) AS g),
   z AS (
     (SELECT z.id, z.nombre, true AS dentro, z.repartidor_id, z.area_id FROM zonas z, p
-      WHERE z.archivado_en IS NULL AND ST_Covers(z.contorno, p.g)
+      WHERE ST_Covers(z.contorno, p.g)
       ORDER BY z.id LIMIT 1)                               -- en un borde compartido, siempre la misma
     UNION ALL
     (SELECT z.id, z.nombre, false, z.repartidor_id, z.area_id FROM zonas z, p
-      WHERE z.archivado_en IS NULL AND NOT EXISTS (
-        SELECT 1 FROM zonas z2 WHERE z2.archivado_en IS NULL AND ST_Covers(z2.contorno, p.g))
+      WHERE NOT EXISTS (
+        SELECT 1 FROM zonas z2 WHERE ST_Covers(z2.contorno, p.g))
       ORDER BY z.contorno <-> p.g LIMIT 1)
     LIMIT 1)
   SELECT z.id, z.nombre, z.dentro,
@@ -563,7 +543,7 @@ SELECT r.usuario_id AS repartidor_id, u.nombre, u.estado,
        count(p.id) FILTER (WHERE p.estado = 'entregado')                         AS entregas,
        count(p.id) FILTER (WHERE p.estado = 'no_entregado')                      AS no_entregas,
        count(p.id) FILTER (WHERE p.estado IN ('por_recoger', 'recogido', 'en_camino')) AS activos,
-       (SELECT string_agg(z.nombre, ', ' ORDER BY z.nombre) FROM zonas z WHERE z.repartidor_id = r.usuario_id AND z.archivado_en IS NULL) AS zonas
+       (SELECT string_agg(z.nombre, ', ' ORDER BY z.nombre) FROM zonas z WHERE z.repartidor_id = r.usuario_id) AS zonas
 FROM repartidores r
 JOIN usuarios u ON u.id = r.usuario_id
 LEFT JOIN pedidos p ON p.repartidor_id = r.usuario_id
@@ -590,7 +570,7 @@ SELECT r.usuario_id AS repartidor_id, u.nombre,
        round(100 * coalesce(d.promedio, 0) / nullif(sum(z.capacidad_diaria), 0)) AS carga_pct   -- más de 100 = se queda corto
 FROM repartidores r
 JOIN usuarios u ON u.id = r.usuario_id
-JOIN zonas z ON z.repartidor_id = r.usuario_id AND z.archivado_en IS NULL
+JOIN zonas z ON z.repartidor_id = r.usuario_id
 LEFT JOIN LATERAL (
   SELECT avg(n) AS promedio FROM (
     SELECT count(*) AS n FROM pedidos p
