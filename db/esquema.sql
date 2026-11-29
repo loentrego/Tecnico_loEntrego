@@ -79,7 +79,15 @@ CREATE INDEX usuarios_nombre_idx ON usuarios (lower(nombre));
 
 -- Comercios y repartidores no repiten nombre, celular, correo ni fechas: todo eso está en usuarios.
 
--- Sesiones: un registro por dispositivo con su token de refresco (se guarda el hash, nunca el token)
+-- Sesiones: un registro por dispositivo con su token de refresco (se guarda el hash, nunca el token).
+-- Todas las sesiones de todos (también la de sistema) se cierran a las 2:00 a. m. hora de Colombia:
+-- vale hasta la primera 2:00 a. m. después de creada. No se guarda "expira": sale de creado.
+-- Sesión válida:  revocado_en IS NULL AND now() < cierre_sesion(creado)
+CREATE FUNCTION cierre_sesion(creado timestamptz) RETURNS timestamptz LANGUAGE sql IMMUTABLE AS $$
+  SELECT (date_trunc('day', creado AT TIME ZONE 'America/Bogota') + interval '2 hours'
+          + CASE WHEN (creado AT TIME ZONE 'America/Bogota')::time >= time '02:00' THEN interval '1 day' ELSE interval '0' END)
+         AT TIME ZONE 'America/Bogota'
+$$;
 CREATE TABLE sesiones (
   -- Llaves
   id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -89,8 +97,7 @@ CREATE TABLE sesiones (
   dispositivo  text,
   ip           inet,
   creado       timestamptz NOT NULL DEFAULT now(),
-  expira       timestamptz NOT NULL,
-  revocado_en  timestamptz
+  revocado_en  timestamptz                          -- la cerró alguien antes de las 2:00 a. m. (Salir, cuenta pausada, cambio de clave)
 );
 CREATE INDEX sesiones_usuario_idx ON sesiones (usuario_id) WHERE revocado_en IS NULL;
 

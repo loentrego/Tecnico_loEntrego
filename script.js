@@ -24,7 +24,7 @@
   // ---------- Qué guarda cada tabla ----------
   const DESC = {
     usuarios: 'Las cuentas de acceso: admin, comercio o repartidor. El comercio es solo su cuenta, sin dueño ni responsable. Aquí están el usuario, la clave (hash), el nombre, el celular, el correo y las fechas; comercios y repartidores no los repiten.',
-    sesiones: 'Una por dispositivo. Guarda el hash del token de refresco y cuándo vence o se revocó.',
+    sesiones: 'Una por dispositivo, con el hash del token de refresco. Todas se cierran a las 2:00 a. m. hora de Colombia (sale de creado, con cierre_sesion); revocado_en es si alguien la cerró antes.',
     intentos_ingreso: 'Cada intento de inicio de sesión, exitoso o no. Sirve para bloquear fuerza bruta.',
     areas: 'Cada lugar donde opera LoEntrego (Bogotá, Funza, Soacha; para crecer se agrega una fila), con su tarifa de envío y su contorno. El pedido copia la tarifa al crearse.',
     zonas: 'Las zonas que se dibujan en el panel, cada una con un solo repartidor. El contorno es un polígono PostGIS en una sola columna (se envía y se recibe como GeoJSON). Se borran sin más: el historial queda en auditoria.',

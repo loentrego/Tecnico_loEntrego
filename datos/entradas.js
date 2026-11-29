@@ -29,7 +29,7 @@ window.ENTRADAS = (() => {
       campos: [
         ['rol', 'texto', true, 'comercio', 'admin · comercio · repartidor (decide a qué página entra)'],
         ['token', 'texto', true, 'eyJhbGciOi…', 'Token de acceso (15 min). Se guarda en localStorage "auth_token"'],
-        ['refresco', 'texto', true, 'r_8f3a…', 'Token de refresco (30 días)'],
+        ['refresco', 'texto', true, 'r_8f3a…', 'Token de refresco: vale hasta las 2:00 a. m. hora de Colombia (todas las sesiones se cierran a esa hora)'],
         ['usuario', 'Usuario', true, null, ''],
       ],
     },
