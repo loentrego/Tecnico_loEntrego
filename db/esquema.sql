@@ -64,14 +64,17 @@ BEGIN NEW.actualizado := now(); RETURN NEW; END $$;
 --  1. USUARIOS Y ACCESO
 -- =====================================================================
 CREATE TABLE usuarios (
+  -- Llaves
   id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  rol             rol_usuario NOT NULL,
-  usuario         citext NOT NULL UNIQUE,            -- con lo que entra (demo, repartidor, admin…)
-  clave_hash      text NOT NULL,                     -- crypt(clave, gen_salt('bf')) o argon2 desde el backend
-  nombre          text NOT NULL,                     -- nombre del comercio, del repartidor o del admin
-  celular         text CHECK (celular ~ '^3[0-9]{9}$'),   -- celular colombiano, solo dígitos
+  -- Lo que escribe la persona
+  usuario         citext NOT NULL UNIQUE,                      -- con lo que entra (demo, repartidor, admin…)
+  clave_hash      text NOT NULL,                               -- crypt(clave, gen_salt('bf')) o argon2 desde el backend
+  nombre          text NOT NULL,                               -- nombre del comercio, del repartidor o del admin
+  celular         text CHECK (celular ~ '^3[0-9]{9}$'),        -- celular colombiano, solo dígitos
   correo          citext UNIQUE,
-  estado          estado_usuario NOT NULL DEFAULT 'activo',   -- el único estado: comercios y repartidores no tienen otro
+  -- Lo que pone el sistema
+  rol             rol_usuario NOT NULL,
+  estado          estado_usuario NOT NULL DEFAULT 'activo',    -- el único estado: comercios y repartidores no tienen otro
   ultimo_ingreso  timestamptz,
   creado          timestamptz NOT NULL DEFAULT now(),
   actualizado     timestamptz NOT NULL DEFAULT now()
@@ -89,24 +92,29 @@ END $$;
 
 -- Sesiones: un registro por dispositivo con su token de refresco (se guarda el hash, nunca el token)
 CREATE TABLE sesiones (
-  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  usuario_id    uuid NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
-  token_hash    text NOT NULL UNIQUE,
-  dispositivo   text,
-  ip            inet,
-  creado        timestamptz NOT NULL DEFAULT now(),
-  expira        timestamptz NOT NULL,
-  revocado_en   timestamptz
+  -- Llaves
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  usuario_id   uuid NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
+  -- Lo que pone el sistema
+  token_hash   text NOT NULL UNIQUE,
+  dispositivo  text,
+  ip           inet,
+  creado       timestamptz NOT NULL DEFAULT now(),
+  expira       timestamptz NOT NULL,
+  revocado_en  timestamptz
 );
 CREATE INDEX sesiones_usuario_idx ON sesiones (usuario_id) WHERE revocado_en IS NULL;
 
 -- Intentos de ingreso (para bloquear fuerza bruta y para auditoría)
 CREATE TABLE intentos_ingreso (
-  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  usuario     citext NOT NULL,
-  ip          inet,
-  exitoso     boolean NOT NULL,
-  ocurrido    timestamptz NOT NULL DEFAULT now()
+  -- Llaves
+  id        bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  -- Lo que escribe la persona
+  usuario   citext NOT NULL,
+  -- Lo que pone el sistema
+  exitoso   boolean NOT NULL,
+  ip        inet,
+  ocurrido  timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX intentos_ingreso_idx ON intentos_ingreso (usuario, ocurrido DESC);
 
@@ -117,12 +125,14 @@ CREATE INDEX intentos_ingreso_idx ON intentos_ingreso (usuario, ocurrido DESC);
 -- Para crecer a otra ciudad o municipio se agrega una fila. La tarifa es la de hoy:
 -- cada pedido guarda la suya al crearse, así que cambiarla no altera el historial.
 CREATE TABLE areas (
-  id            text PRIMARY KEY,                    -- 'bogota', 'funza', 'soacha'
+  -- Llaves
+  id            text PRIMARY KEY,                     -- 'bogota', 'funza', 'soacha'
+  -- Lo que escribe la persona
   nombre        text NOT NULL,
   departamento  text NOT NULL,
-  tarifa        bigint NOT NULL CHECK (tarifa >= 0), -- envío en pesos
-  activa        boolean NOT NULL DEFAULT true,       -- si hay cobertura
-  contorno      geometry(MultiPolygon, 4326)         -- límite del área (PostGIS)
+  tarifa        bigint NOT NULL CHECK (tarifa >= 0),  -- envío en pesos
+  activa        boolean NOT NULL DEFAULT true,        -- si hay cobertura
+  contorno      geometry(MultiPolygon, 4326)          -- límite del área (PostGIS)
 );
 CREATE INDEX areas_contorno_idx ON areas USING gist (contorno);
 
@@ -130,12 +140,15 @@ CREATE INDEX areas_contorno_idx ON areas USING gist (contorno);
 --  3. REPARTIDORES
 -- =====================================================================
 CREATE TABLE repartidores (
-  usuario_id        uuid PRIMARY KEY REFERENCES usuarios(id),   -- 1 a 1 con su usuario
-  documento         text NOT NULL UNIQUE CHECK (documento ~ '^[0-9]{6,10}$'),   -- cédula de ciudadanía (la única que se acepta); no se valida contra ningún sistema
-  prefijo           char(3) UNIQUE CHECK (prefijo ~ '^[A-Z]{3}$' AND prefijo <> 'LOE'),   -- código de sus guías: CRE-0000001 (lo asigna el backend al activarlo)
-  contador_pedidos  int NOT NULL DEFAULT 0 CHECK (contador_pedidos BETWEEN 0 AND 9999999),  -- último número usado en sus guías
+  -- Llaves
+  usuario_id                   uuid PRIMARY KEY REFERENCES usuarios(id), -- 1 a 1 con su usuario
+  -- Lo que escribe la persona
+  documento                    text NOT NULL UNIQUE CHECK (documento ~ '^[0-9]{6,10}$'), -- cédula de ciudadanía (la única que se acepta); no se valida contra ningún sistema
   contacto_emergencia_nombre   text,
-  contacto_emergencia_celular  text
+  contacto_emergencia_celular  text,
+  -- Lo que pone el sistema
+  prefijo                      char(3) UNIQUE CHECK (prefijo ~ '^[A-Z]{3}$' AND prefijo <> 'LOE'), -- código de sus guías: CRE-0000001 (lo asigna el backend al activarlo)
+  contador_pedidos             int NOT NULL DEFAULT 0 CHECK (contador_pedidos BETWEEN 0 AND 9999999) -- último número usado en sus guías
 );   -- nombre, celular, correo y fechas: en usuarios
 CREATE TRIGGER t_repartidores_act AFTER UPDATE ON repartidores FOR EACH ROW EXECUTE FUNCTION tocar_usuario('usuario_id');
 
@@ -146,13 +159,16 @@ CREATE TRIGGER t_repartidores_act AFTER UPDATE ON repartidores FOR EACH ROW EXEC
 -- El contorno es un polígono PostGIS: todos sus puntos van en una sola columna;
 -- el panel lo envía y lo recibe como GeoJSON (ST_GeomFromGeoJSON / ST_AsGeoJSON).
 CREATE TABLE zonas (
-  id                text PRIMARY KEY,                -- id estable que usa el panel
-  nombre            text NOT NULL,
+  -- Llaves
+  id                text PRIMARY KEY,                            -- id estable que usa el panel
   area_id           text NOT NULL REFERENCES areas(id),
   repartidor_id     uuid NOT NULL REFERENCES repartidores(usuario_id),
-  capacidad_diaria  int NOT NULL DEFAULT 12 CHECK (capacidad_diaria > 0),  -- pedidos al día que aguanta
+  -- Lo que escribe la persona
+  nombre            text NOT NULL,
+  capacidad_diaria  int NOT NULL DEFAULT 12 CHECK (capacidad_diaria > 0), -- pedidos al día que aguanta
   contorno          geometry(MultiPolygon, 4326) NOT NULL,
-  archivado_en      timestamptz,                     -- se archiva en vez de borrar (los pedidos la siguen nombrando)
+  -- Lo que pone el sistema
+  archivado_en      timestamptz,                                 -- se archiva en vez de borrar (los pedidos la siguen nombrando)
   creado            timestamptz NOT NULL DEFAULT now(),
   actualizado       timestamptz NOT NULL DEFAULT now()
 );
@@ -163,13 +179,15 @@ CREATE TRIGGER t_zonas_act BEFORE UPDATE ON zonas FOR EACH ROW EXECUTE FUNCTION 
 -- =====================================================================
 --  5. COMERCIOS
 -- =====================================================================
+-- Punto de recogida: cada comercio tiene uno y el repartidor recoge aquí
 CREATE TABLE comercios (
-  id                uuid PRIMARY KEY REFERENCES usuarios(id),   -- el mismo id de su cuenta de acceso (une las dos tablas); no se guarda dueño ni responsable
-  tipo              tipo_comercio NOT NULL DEFAULT 'comercio',
-  -- Punto de recogida: cada comercio tiene uno y el repartidor recoge aquí
-  direccion         text NOT NULL,
-  detalle           text,                            -- local, bodega, piso, a quién preguntar
-  area_id           text NOT NULL REFERENCES areas(id)
+  -- Llaves
+  id         uuid PRIMARY KEY REFERENCES usuarios(id),   -- el mismo id de su cuenta de acceso (une las dos tablas); no se guarda dueño ni responsable
+  area_id    text NOT NULL REFERENCES areas(id),
+  -- Lo que escribe la persona
+  tipo       tipo_comercio NOT NULL DEFAULT 'comercio',
+  direccion  text NOT NULL,
+  detalle    text                                        -- local, bodega, piso, a quién preguntar
 );   -- nombre comercial, celular, correo y fechas: en usuarios
 CREATE TRIGGER t_comercios_act AFTER UPDATE ON comercios FOR EACH ROW EXECUTE FUNCTION tocar_usuario('id');
 
@@ -178,29 +196,32 @@ CREATE TRIGGER t_comercios_act AFTER UPDATE ON comercios FOR EACH ROW EXECUTE FU
 -- =====================================================================
 CREATE SEQUENCE pedidos_codigo_seq START 1001;
 
+-- La persona (comercio) llena el formulario "Nuevo pedido" de la AppWeb. El backend ubica la dirección
+-- (sin guardar coordenadas) y con zona_para_punto() pone el repartidor de esa zona y la tarifa de su área.
+-- La zona no se guarda: va implícita en el repartidor.
 CREATE TABLE pedidos (
-  id                    uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  codigo                text NOT NULL UNIQUE CHECK (codigo ~ '^[A-Z]{3}-[0-9]{7}$'),   -- número de guía: lo arma la base al registrar el pedido (CRE-0000042)
-  comercio_id           uuid NOT NULL REFERENCES comercios(id),   -- quien lo creó (el comercio es su propia cuenta)
-  -- Destinatario (formulario "Nuevo pedido" de la AppWeb)
-  destinatario_nombre   text NOT NULL,
-  destinatario_telefono text NOT NULL CHECK (destinatario_telefono ~ '^[0-9]{7,10}$'),
-  direccion             text NOT NULL,
-  notas                 text,
-  -- El backend ubica la dirección (sin guardar coordenadas) y con zona_para_punto() obtiene
-  -- el repartidor de esa zona y la tarifa de su área. La zona no se guarda: va implícita en el repartidor.
-  fuera_de_zona         boolean NOT NULL DEFAULT false, -- la dirección cayó en un hueco: se usó la zona más cercana
-  -- Dinero
-  cobro                 bigint NOT NULL DEFAULT 0 CHECK (cobro >= 0),   -- contraentrega; 0 = ya pagado
-  tarifa                bigint NOT NULL CHECK (tarifa >= 0),            -- envío congelado al crear
-  -- Operación
-  repartidor_id         uuid REFERENCES repartidores(usuario_id),
-  estado                estado_pedido NOT NULL DEFAULT 'por_recoger',   -- el último evento; cambia solo registrando un evento
-  intentos              smallint NOT NULL DEFAULT 1 CHECK (intentos >= 1),
-  pedido_origen_id      uuid REFERENCES pedidos(id),   -- reintento de un "no entregado"
-  creado                timestamptz NOT NULL DEFAULT now(),   -- se entrega al día siguiente
-  actualizado           timestamptz NOT NULL DEFAULT now(),
-  cerrado_en            timestamptz,                   -- cuando llega a entregado/no_entregado/cancelado
+  -- Llaves
+  id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  codigo                 text NOT NULL UNIQUE CHECK (codigo ~ '^[A-Z]{3}-[0-9]{7}$'), -- número de guía: lo arma la base al registrar el pedido (CRE-0000042)
+  comercio_id            uuid NOT NULL REFERENCES comercios(id), -- quien lo creó (el comercio es su propia cuenta)
+  repartidor_id          uuid REFERENCES repartidores(usuario_id),
+  pedido_origen_id       uuid REFERENCES pedidos(id),            -- reintento de un "no entregado"
+  liquidacion_comercio_id    uuid,                               -- en qué liquidación al comercio entró (llave abajo, en DINERO)
+  liquidacion_repartidor_id  uuid,                               -- en qué liquidación al repartidor entró
+  -- Lo que escribe la persona
+  destinatario_nombre    text NOT NULL,
+  destinatario_telefono  text NOT NULL CHECK (destinatario_telefono ~ '^[0-9]{7,10}$'),
+  direccion              text NOT NULL,
+  notas                  text,
+  cobro                  bigint NOT NULL DEFAULT 0 CHECK (cobro >= 0), -- contraentrega; 0 = ya pagado
+  -- Lo que pone el sistema
+  tarifa                 bigint NOT NULL CHECK (tarifa >= 0),    -- envío congelado al crear
+  fuera_de_zona          boolean NOT NULL DEFAULT false,         -- la dirección cayó en un hueco: se usó la zona más cercana
+  estado                 estado_pedido NOT NULL DEFAULT 'por_recoger', -- el último evento; cambia solo registrando un evento
+  intentos               smallint NOT NULL DEFAULT 1 CHECK (intentos >= 1),
+  creado                 timestamptz NOT NULL DEFAULT now(),     -- se entrega al día siguiente
+  actualizado            timestamptz NOT NULL DEFAULT now(),
+  cerrado_en             timestamptz,                            -- cuando llega a entregado/no_entregado/cancelado
   CHECK (estado = 'por_recoger' OR estado = 'cancelado' OR repartidor_id IS NOT NULL)
 );
 CREATE INDEX pedidos_comercio_idx   ON pedidos (comercio_id, creado DESC);
@@ -214,12 +235,15 @@ CREATE TRIGGER t_pedidos_act BEFORE UPDATE ON pedidos FOR EACH ROW EXECUTE FUNCT
 -- Para cambiar el estado de un pedido se registra un evento aquí: la base valida el paso
 -- y actualiza pedidos.estado sola. Si es "no entregado", el evento lleva el motivo.
 CREATE TABLE pedido_eventos (
+  -- Llaves
   id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   pedido_id   uuid NOT NULL REFERENCES pedidos(id) ON DELETE CASCADE,
+  usuario_id  uuid REFERENCES usuarios(id),                      -- quién lo cambió (null = sistema)
+  -- Lo que escribe la persona
   estado      estado_pedido NOT NULL,
-  usuario_id  uuid REFERENCES usuarios(id),          -- quién lo cambió (null = sistema)
-  motivo      motivo_no_entrega,                     -- por qué no se entregó (solo en no_entregado)
-  nota        text,                                  -- lo que escribió quien hizo el cambio
+  motivo      motivo_no_entrega,                                 -- por qué no se entregó (solo en no_entregado)
+  nota        text,                                              -- lo que escribió quien hizo el cambio
+  -- Lo que pone el sistema
   ocurrido    timestamptz NOT NULL DEFAULT now(),
   CHECK ((estado = 'no_entregado') = (motivo IS NOT NULL))
 );
@@ -228,12 +252,14 @@ CREATE INDEX pedido_eventos_idx ON pedido_eventos (pedido_id, ocurrido);
 -- Asignaciones (dato auxiliar): cada vez que cambia pedidos.repartidor_id queda quién lo tenía,
 -- a quién pasó, a qué hora y quién lo hizo. Sin motivo. El repartidor vigente es el de pedidos.repartidor_id.
 CREATE TABLE asignaciones (
-  id              bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  pedido_id       uuid NOT NULL REFERENCES pedidos(id) ON DELETE CASCADE,
-  repartidor_anterior  uuid REFERENCES repartidores(usuario_id),           -- quién lo tenía (null = primera asignación)
-  repartidor_nuevo     uuid NOT NULL REFERENCES repartidores(usuario_id),  -- a quién pasó
-  hecho_por       uuid REFERENCES usuarios(id),      -- quién lo cambió (null = sistema)
-  ocurrido        timestamptz NOT NULL DEFAULT now()
+  -- Llaves
+  id                   bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  pedido_id            uuid NOT NULL REFERENCES pedidos(id) ON DELETE CASCADE,
+  repartidor_anterior  uuid REFERENCES repartidores(usuario_id), -- quién lo tenía (null = primera asignación)
+  repartidor_nuevo     uuid NOT NULL REFERENCES repartidores(usuario_id), -- a quién pasó
+  hecho_por            uuid REFERENCES usuarios(id),             -- quién lo cambió (null = sistema)
+  -- Lo que pone el sistema
+  ocurrido             timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX asignaciones_idx ON asignaciones (pedido_id, ocurrido);
 
@@ -241,13 +267,16 @@ CREATE INDEX asignaciones_idx ON asignaciones (pedido_id, ocurrido);
 -- Evidencia de la entrega: foto o firma (los únicos archivos que maneja LoEntrego por ahora).
 -- La imagen vive en el almacenamiento de objetos; aquí va su ficha.
 CREATE TABLE evidencias (
+  -- Llaves
   id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   pedido_id   uuid NOT NULL REFERENCES pedidos(id) ON DELETE CASCADE,
+  subido_por  uuid REFERENCES usuarios(id),                      -- el repartidor que la tomó
+  -- Lo que escribe la persona
   tipo        text NOT NULL CHECK (tipo IN ('foto_entrega', 'firma', 'foto_fachada')),
-  llave       text NOT NULL UNIQUE,                 -- ruta en el almacenamiento (p. ej. evidencias/2026/11/91ab.jpg)
+  -- Lo que pone el sistema
+  llave       text NOT NULL UNIQUE,                              -- ruta en el almacenamiento (p. ej. evidencias/2026/11/91ab.jpg)
   tipo_mime   text NOT NULL CHECK (tipo_mime IN ('image/jpeg', 'image/png', 'image/webp')),
-  bytes       int NOT NULL CHECK (bytes BETWEEN 1 AND 8388608),   -- máximo 8 MB
-  subido_por  uuid REFERENCES usuarios(id),         -- el repartidor que la tomó
+  bytes       int NOT NULL CHECK (bytes BETWEEN 1 AND 8388608),  -- máximo 8 MB
   creado      timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX evidencias_pedido_idx ON evidencias (pedido_id);
@@ -261,40 +290,46 @@ CREATE INDEX evidencias_pedido_idx ON evidencias (pedido_id);
 
 -- Comercio: lo cobrado contraentrega menos las tarifas de envío
 CREATE TABLE liquidaciones_comercio (
-  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  comercio_id     uuid NOT NULL REFERENCES comercios(id),
-  total_recaudo   bigint NOT NULL DEFAULT 0,
-  total_tarifas   bigint NOT NULL DEFAULT 0,
-  neto            bigint GENERATED ALWAYS AS (total_recaudo - total_tarifas) STORED,  -- negativo = el comercio debe
-  estado          estado_liquidacion NOT NULL DEFAULT 'aprobada',                      -- aprobada (por pagar) → pagada
-  hecha_por       uuid REFERENCES usuarios(id),
-  pagada_en       timestamptz,
-  creado          timestamptz NOT NULL DEFAULT now()
+  -- Llaves
+  id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  comercio_id    uuid NOT NULL REFERENCES comercios(id),
+  hecha_por      uuid REFERENCES usuarios(id),
+  -- Lo que pone el sistema
+  total_recaudo  bigint NOT NULL DEFAULT 0,
+  total_tarifas  bigint NOT NULL DEFAULT 0,
+  neto           bigint GENERATED ALWAYS AS (total_recaudo - total_tarifas) STORED, -- negativo = el comercio debe
+  estado         estado_liquidacion NOT NULL DEFAULT 'aprobada', -- aprobada (por pagar) → pagada
+  pagada_en      timestamptz,
+  creado         timestamptz NOT NULL DEFAULT now()
 );
 
 -- Repartidor: cuántos pedidos tuvo, el efectivo que cobró y lo que se le paga por hacerlos.
 -- Lo que debe entregar es lo cobrado menos su pago; recibido es lo que realmente entregó.
 CREATE TABLE liquidaciones_repartidor (
-  id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  repartidor_id   uuid NOT NULL REFERENCES repartidores(usuario_id),
-  entregados      int NOT NULL DEFAULT 0,
-  recogidos       int NOT NULL DEFAULT 0,           -- recogidos que no se pudieron entregar
-  pago_entrega    bigint NOT NULL DEFAULT 5000,     -- por pedido entregado
-  pago_recogida   bigint NOT NULL DEFAULT 3000,     -- por pedido recogido y no entregado
-  cobrado         bigint NOT NULL DEFAULT 0,        -- efectivo contraentrega de sus entregas
-  pago            bigint GENERATED ALWAYS AS (entregados * pago_entrega + recogidos * pago_recogida) STORED,
-  neto            bigint GENERATED ALWAYS AS (cobrado - entregados * pago_entrega - recogidos * pago_recogida) STORED,  -- lo que debe entregar (negativo = se le paga)
-  recibido        bigint,                           -- lo que entregó (vacío = exacto)
-  estado          estado_liquidacion NOT NULL DEFAULT 'pagada',
-  hecha_por       uuid REFERENCES usuarios(id),
-  pagada_en       timestamptz,
-  creado          timestamptz NOT NULL DEFAULT now()
+  -- Llaves
+  id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  repartidor_id  uuid NOT NULL REFERENCES repartidores(usuario_id),
+  hecha_por      uuid REFERENCES usuarios(id),
+  -- Lo que escribe la persona
+  recibido       bigint,                                         -- lo que entregó (vacío = exacto)
+  -- Lo que pone el sistema
+  entregados     int NOT NULL DEFAULT 0,
+  recogidos      int NOT NULL DEFAULT 0,                         -- recogidos que no se pudieron entregar
+  pago_entrega   bigint NOT NULL DEFAULT 5000,                   -- por pedido entregado
+  pago_recogida  bigint NOT NULL DEFAULT 3000,                   -- por pedido recogido y no entregado
+  cobrado        bigint NOT NULL DEFAULT 0,                      -- efectivo contraentrega de sus entregas
+  pago           bigint GENERATED ALWAYS AS (entregados * pago_entrega + recogidos * pago_recogida) STORED,
+  neto           bigint GENERATED ALWAYS AS (cobrado - entregados * pago_entrega - recogidos * pago_recogida) STORED, -- lo que debe entregar (negativo = se le paga)
+  estado         estado_liquidacion NOT NULL DEFAULT 'pagada',
+  pagada_en      timestamptz,
+  creado         timestamptz NOT NULL DEFAULT now()
 );
 
 -- En qué liquidación entró cada pedido
+-- (las columnas están en pedidos, con las llaves; aquí solo se enlazan porque estas tablas van después)
 ALTER TABLE pedidos
-  ADD COLUMN liquidacion_comercio_id   uuid REFERENCES liquidaciones_comercio(id),
-  ADD COLUMN liquidacion_repartidor_id uuid REFERENCES liquidaciones_repartidor(id);
+  ADD FOREIGN KEY (liquidacion_comercio_id)   REFERENCES liquidaciones_comercio(id),
+  ADD FOREIGN KEY (liquidacion_repartidor_id) REFERENCES liquidaciones_repartidor(id);
 CREATE INDEX pedidos_sin_liquidar_com_idx ON pedidos (comercio_id) WHERE liquidacion_comercio_id IS NULL AND estado = 'entregado';
 CREATE INDEX pedidos_sin_liquidar_rep_idx ON pedidos (repartidor_id) WHERE liquidacion_repartidor_id IS NULL AND estado IN ('entregado', 'no_entregado');
 
@@ -304,34 +339,40 @@ CREATE INDEX pedidos_sin_liquidar_rep_idx ON pedidos (repartidor_id) WHERE liqui
 
 -- Formulario "Únete" de la web (comercio, ubicación, celular, pedidos diarios, mensaje)
 CREATE TABLE solicitudes_comercio (
-  id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  comercio          text NOT NULL,
-  ubicacion         text NOT NULL,
-  celular           text NOT NULL,
-  pedidos_diarios   int CHECK (pedidos_diarios >= 0),
-  mensaje           text,
-  origen            text,                            -- utm / página / referido
-  estado            estado_solicitud NOT NULL DEFAULT 'nueva',
-  atendida_por      uuid REFERENCES usuarios(id),
-  comercio_id       uuid REFERENCES comercios(id),   -- en qué comercio terminó (si se convirtió)
-  ip                inet,
-  creado            timestamptz NOT NULL DEFAULT now(),
-  actualizado       timestamptz NOT NULL DEFAULT now()
+  -- Llaves
+  id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  atendida_por     uuid REFERENCES usuarios(id),
+  comercio_id      uuid REFERENCES comercios(id),               -- en qué comercio terminó (si se convirtió)
+  -- Lo que escribe la persona
+  comercio         text NOT NULL,
+  ubicacion        text NOT NULL,
+  celular          text NOT NULL,
+  pedidos_diarios  int CHECK (pedidos_diarios >= 0),
+  mensaje          text,
+  -- Lo que pone el sistema
+  origen           text,                                        -- utm / página / referido
+  ip               inet,
+  estado           estado_solicitud NOT NULL DEFAULT 'nueva',
+  creado           timestamptz NOT NULL DEFAULT now(),
+  actualizado      timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX solicitudes_comercio_estado_idx ON solicitudes_comercio (estado, creado DESC);
 CREATE TRIGGER t_solicitudes_act BEFORE UPDATE ON solicitudes_comercio FOR EACH ROW EXECUTE FUNCTION tocar_actualizado();
 
 -- Enlaces de registro que genera el panel: uno por persona (se habla con ella y se le envía)
 CREATE TABLE enlaces_registro (
-  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  token         text NOT NULL UNIQUE DEFAULT translate(encode(gen_random_bytes(18), 'base64'), '+/=', '-_'),
-  rol           rol_usuario NOT NULL CHECK (rol IN ('comercio', 'repartidor', 'admin')),   -- admin: solo lo genera la cuenta de sistema
-  nota          text,
-  vence         timestamptz NOT NULL DEFAULT now() + interval '24 hours',   -- el panel los da por 24 h
-  revocado_en   timestamptz,
-  usado_por     uuid UNIQUE REFERENCES usuarios(id),   -- la cuenta que se creó con él (vacío = sin usar); se usa una sola vez
-  creado_por    uuid NOT NULL REFERENCES usuarios(id),
-  creado        timestamptz NOT NULL DEFAULT now()
+  -- Llaves
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  creado_por   uuid NOT NULL REFERENCES usuarios(id),
+  usado_por    uuid UNIQUE REFERENCES usuarios(id),              -- la cuenta que se creó con él (vacío = sin usar); se usa una sola vez
+  -- Lo que escribe la persona
+  rol          rol_usuario NOT NULL CHECK (rol IN ('comercio', 'repartidor', 'admin')), -- admin: solo lo genera la cuenta de sistema
+  nota         text,
+  -- Lo que pone el sistema
+  token        text NOT NULL UNIQUE DEFAULT translate(encode(gen_random_bytes(18), 'base64'), '+/=', '-_'),
+  vence        timestamptz NOT NULL DEFAULT now() + interval '24 hours', -- el panel los da por 24 h
+  revocado_en  timestamptz,
+  creado       timestamptz NOT NULL DEFAULT now()
 );
 
 -- =====================================================================
@@ -340,46 +381,56 @@ CREATE TABLE enlaces_registro (
 
 -- Lo que muestra la página de mantenimiento (ESTADO en frontend-maintenance/Script.js)
 CREATE TABLE estado_canales (
-  canal         text PRIMARY KEY,                  -- 'App LoEntrego', 'Página web', 'Operación', 'Atención'
-  estado        estado_canal NOT NULL DEFAULT 'ok',
-  texto         text NOT NULL,
-  orden         smallint NOT NULL DEFAULT 0,
-  actualizado   timestamptz NOT NULL DEFAULT now()
+  -- Llaves
+  canal        text PRIMARY KEY,                    -- 'App LoEntrego', 'Página web', 'Operación', 'Atención'
+  -- Lo que escribe la persona
+  estado       estado_canal NOT NULL DEFAULT 'ok',
+  texto        text NOT NULL,
+  orden        smallint NOT NULL DEFAULT 0,
+  -- Lo que pone el sistema
+  actualizado  timestamptz NOT NULL DEFAULT now()
 );
 CREATE TRIGGER t_canales_act BEFORE UPDATE ON estado_canales FOR EACH ROW EXECUTE FUNCTION tocar_actualizado();
 
 -- Mantenimientos programados desde el panel de sistema
 CREATE TABLE mantenimientos (
-  id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  sitios        text[] NOT NULL CHECK (sitios <@ ARRAY['web', 'app', 'admin'] AND cardinality(sitios) > 0),
-  inicio        timestamptz NOT NULL,
-  regreso       timestamptz,                       -- "Regreso estimado" (data-regreso)
-  mensaje       text,
-  creado_por    uuid REFERENCES usuarios(id),
+  -- Llaves
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  creado_por  uuid REFERENCES usuarios(id),
+  -- Lo que escribe la persona
+  sitios      text[] NOT NULL CHECK (sitios <@ ARRAY['web', 'app', 'admin'] AND cardinality(sitios) > 0),
+  inicio      timestamptz NOT NULL,
+  regreso     timestamptz,                                       -- "Regreso estimado" (data-regreso)
+  mensaje     text,
   CHECK (regreso IS NULL OR regreso > inicio)
 );
 
 -- Ajustes generales: pagos al repartidor, horario, y los correos, teléfonos y redes que muestra la web
 -- (se editan en el panel de sistema → Contacto y redes)
 CREATE TABLE ajustes (
-  clave         text PRIMARY KEY,                  -- 'correos', 'telefonos', 'redes', 'pago_entrega'…
-  valor         jsonb NOT NULL,                    -- lo que se edita en el panel de sistema
-  descripcion   text,                              -- nota fija para quien lee la base; el panel no la toca
-  actualizado   timestamptz NOT NULL DEFAULT now() -- se marca sola en cada cambio
+  -- Llaves
+  clave        text PRIMARY KEY,                    -- 'correos', 'telefonos', 'redes', 'pago_entrega'…
+  -- Lo que escribe la persona
+  valor        jsonb NOT NULL,                      -- lo que se edita en el panel de sistema
+  -- Lo que pone el sistema
+  descripcion  text,                                -- nota fija para quien lee la base; el panel no la toca
+  actualizado  timestamptz NOT NULL DEFAULT now()   -- se marca sola en cada cambio
 );
 CREATE TRIGGER t_ajustes_act BEFORE UPDATE ON ajustes FOR EACH ROW EXECUTE FUNCTION tocar_actualizado();
 
 -- Auditoría: quién cambió qué (la llena el backend o triggers)
 CREATE TABLE auditoria (
-  id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  usuario_id  uuid REFERENCES usuarios(id),
-  tabla       text NOT NULL,
-  registro_id text NOT NULL,
-  accion      text NOT NULL CHECK (accion IN ('crear', 'editar', 'archivar', 'borrar', 'ingresar')),
-  antes       jsonb,
-  despues     jsonb,
-  ip          inet,
-  ocurrido    timestamptz NOT NULL DEFAULT now()
+  -- Llaves
+  id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  usuario_id   uuid REFERENCES usuarios(id),
+  tabla        text NOT NULL,
+  registro_id  text NOT NULL,
+  -- Lo que pone el sistema
+  accion       text NOT NULL CHECK (accion IN ('crear', 'editar', 'archivar', 'borrar', 'ingresar')),
+  antes        jsonb,
+  despues      jsonb,
+  ip           inet,
+  ocurrido     timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX auditoria_registro_idx ON auditoria (tabla, registro_id, ocurrido DESC);
 

@@ -72,6 +72,35 @@
     if (c.uq) k.push('<i class="k uq">Único</i>');
     return `<li data-busca="${esc(c.nombre)}"><span class="col">${c.nn ? '<i class="k nn" title="Obligatoria">•</i>' : '<i class="k nn off"></i>'}${esc(c.nombre)}</span><code class="tipo">${esc(tipoCorto(c.tipo))}</code><span class="keys">${k.join('')}</span></li>`;
   };
+  // Orden de las columnas en cada tabla: llaves → lo que escribe la persona → lo que pone el sistema.
+  // Aquí va la primera columna de cada uno de los dos últimos grupos (null = la tabla no tiene ese grupo).
+  const GRUPOS = {
+    usuarios: ['usuario', 'rol'],
+    sesiones: [null, 'token_hash'],
+    intentos_ingreso: ['usuario', 'exitoso'],
+    areas: ['nombre', null],
+    repartidores: ['documento', 'prefijo'],
+    zonas: ['nombre', 'archivado_en'],
+    comercios: ['tipo', null],
+    pedidos: ['destinatario_nombre', 'tarifa'],
+    pedido_eventos: ['estado', 'ocurrido'],
+    asignaciones: [null, 'ocurrido'],
+    evidencias: ['tipo', 'llave'],
+    liquidaciones_comercio: [null, 'total_recaudo'],
+    liquidaciones_repartidor: ['recibido', 'entregados'],
+    solicitudes_comercio: ['comercio', 'origen'],
+    enlaces_registro: ['rol', 'token'],
+    estado_canales: ['estado', 'actualizado'],
+    mantenimientos: ['sitios', null],
+    ajustes: ['valor', 'descripcion'],
+    auditoria: [null, 'accion'],
+  };
+  const filasTabla = (n, cols) => {
+    const [persona, sistema] = GRUPOS[n] || [];
+    const sep = (txt, cls) => `<li class="grp ${cls}">${txt}</li>`;
+    return (GRUPOS[n] ? sep('Llaves', 'g-llave') : '') + cols.map((c) =>
+      (c.nombre === persona ? sep('Lo escribe la persona', 'g-persona') : c.nombre === sistema ? sep('Lo pone el sistema', 'g-sistema') : '') + filaCol(c)).join('');
+  };
   // A quién apuntan desde otras tablas (relaciones inversas)
   const entrantes = {};
   E.tablas.forEach((t) => t.columnas.forEach((c) => { if (c.fk) (entrantes[c.fk.tabla] ||= []).push(t.nombre); }));
@@ -94,10 +123,10 @@
           return `<article class="tbl" id="t-${n}" data-busca="${esc(n)}">
             <header><h4>${n}</h4><span>${t.columnas.length} col.</span></header>
             <p class="tbl-d">${esc(DESC[n] || '')}</p>
-            <ul>${t.columnas.map(filaCol).join('')}</ul>
+            <ul>${filasTabla(n, t.columnas)}</ul>
             ${usan.length ? `<p class="tbl-in">La usan: ${usan.map((u) => `<a href="#t-${u}">${u}</a>`).join(' ')}</p>` : ''}
           </article>`.replace('<article class="tbl"', `<article class="tbl" style="order:${orden}"`);
-        }), a.tablas.filter((n) => porNombre[n]).map((n) => porNombre[n].columnas.length * 33 + (DESC[n] || '').length * 0.55 + ((entrantes[n] || []).length ? 160 : 110)))}
+        }), a.tablas.filter((n) => porNombre[n]).map((n) => (porNombre[n].columnas.length + 2.4) * 33 + (DESC[n] || '').length * 0.55 + ((entrantes[n] || []).length ? 160 : 110)))}
       </div>
     </div>`).join('');
 
