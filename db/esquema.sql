@@ -36,10 +36,12 @@ SET TIME ZONE 'America/Bogota';
 CREATE TYPE rol_usuario AS ENUM ('admin', 'comercio', 'repartidor', 'sistema');   -- sistema: panel técnico del servidor
 
 -- Ciclo de vida del pedido (igual que ESTADOS en AppWeb/Scripts-app.js)
-CREATE TYPE estado_pedido AS ENUM ('por_recoger', 'recogido', 'en_camino', 'entregado', 'no_entregado', 'cancelado');
+-- por_recoger → en_camino → entregado; o en_camino → no_entregado (se devuelve); o por_recoger → cancelado
+CREATE TYPE estado_pedido AS ENUM ('por_recoger', 'en_camino', 'entregado', 'no_entregado', 'cancelado');
 
 -- Motivos de "No entregado" (igual que MOTIVOS en AppWeb)
-CREATE TYPE motivo_no_entrega AS ENUM ('no_contesta', 'direccion', 'rechazado', 'ausente', 'otro');
+-- Lo que se sale del proceso normal (pedido_eventos); lo puede reportar el comercio, el repartidor o el admin
+CREATE TYPE motivo_evento AS ENUM ('no_contesta', 'ausente', 'direccion', 'rechazado', 'comercio_cerrado', 'paquete_no_listo', 'paquete_danado', 'otro');
 
 CREATE TYPE tipo_comercio AS ENUM ('comercio', 'ecommerce', 'sector_publico');
 -- Estado de cualquier cuenta (comercio, repartidor o admin):
@@ -223,7 +225,7 @@ CREATE TABLE pedidos (
   -- Lo que pone el sistema
   tarifa                 integer NOT NULL CHECK (tarifa >= 0),   -- envío congelado al crear
   fuera_de_zona          boolean NOT NULL DEFAULT false,         -- la dirección cayó en un hueco: se usó la zona más cercana
-  estado                 estado_pedido NOT NULL DEFAULT 'por_recoger', -- el último evento; cambia solo registrando un evento
+  estado                 estado_pedido NOT NULL DEFAULT 'por_recoger', -- solo avanza en orden (lo valida la base); quién y cuándo: auditoria
   creado                 timestamptz NOT NULL DEFAULT now(),     -- se entrega al día siguiente
   cerrado_en             timestamptz,                            -- cuando llega a entregado/no_entregado/cancelado (con esto se liquida)
   CHECK (estado IN ('por_recoger', 'cancelado') OR repartidor_recoge_id IS NOT NULL),
@@ -234,24 +236,23 @@ CREATE INDEX pedidos_comercio_dia_idx ON pedidos (comercio_id, dia_de(creado));
 CREATE INDEX pedidos_recoge_idx     ON pedidos (repartidor_recoge_id, cerrado_en) WHERE repartidor_recoge_id IS NOT NULL;
 CREATE INDEX pedidos_entrega_idx    ON pedidos (repartidor_entrega_id, cerrado_en) WHERE repartidor_entrega_id IS NOT NULL;
 CREATE INDEX pedidos_cierre_com_idx ON pedidos (comercio_id, cerrado_en) WHERE cerrado_en IS NOT NULL;
-CREATE INDEX pedidos_activos_idx    ON pedidos (estado) WHERE estado IN ('por_recoger', 'recogido', 'en_camino');
+CREATE INDEX pedidos_activos_idx    ON pedidos (estado) WHERE estado IN ('por_recoger', 'en_camino');
 CREATE INDEX pedidos_dia_idx        ON pedidos (dia_de(creado));
 
--- Historial: cada cambio de estado con su hora (la "mini-ruta" de la AppWeb)
--- Para cambiar el estado de un pedido se registra un evento aquí: la base valida el paso
--- y actualiza pedidos.estado sola. Si es "no entregado", el evento lleva el motivo.
+-- Eventos: todo lo que se sale del proceso normal de un pedido, lo reporte quien lo reporte
+-- (comercio, repartidor o admin): quién avisó, por qué, su nota y cuándo. Cada intento de entrega
+-- que falla queda aquí, así que los intentos de un pedido son sus eventos. El estado no va aquí:
+-- está en pedidos (y sus cambios, con quién y cuándo, en auditoria).
 CREATE TABLE pedido_eventos (
   -- Llaves
   id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   pedido_id   uuid NOT NULL REFERENCES pedidos(id) ON DELETE CASCADE,
-  usuario_id  uuid REFERENCES usuarios(id),                      -- quién lo cambió (null = sistema)
+  usuario_id  uuid NOT NULL REFERENCES usuarios(id),             -- quién lo reporta
   -- Lo que escribe la persona
-  estado      estado_pedido NOT NULL,
-  motivo      motivo_no_entrega,                                 -- por qué no se entregó (solo en no_entregado)
-  nota        text,                                              -- lo que escribió quien hizo el cambio
+  motivo      motivo_evento NOT NULL,
+  nota        text,                                              -- lo que escribió quien lo reporta
   -- Lo que pone el sistema
-  ocurrido    timestamptz NOT NULL DEFAULT now(),
-  CHECK ((estado = 'no_entregado') = (motivo IS NOT NULL))
+  ocurrido    timestamptz NOT NULL DEFAULT now()                 -- cuándo se reportó
 );
 CREATE INDEX pedido_eventos_idx ON pedido_eventos (pedido_id, ocurrido);
 
@@ -278,8 +279,6 @@ CREATE TABLE evidencias (
   id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   pedido_id   uuid NOT NULL REFERENCES pedidos(id) ON DELETE CASCADE,
   subido_por  uuid REFERENCES usuarios(id),                      -- el repartidor que la tomó
-  -- Lo que escribe la persona
-  tipo        text NOT NULL CHECK (tipo IN ('foto_entrega', 'foto_fachada')),
   -- Lo que pone el sistema
   llave       text NOT NULL UNIQUE,                              -- ruta en el almacenamiento (p. ej. evidencias/2026/11/91ab.jpg)
   creado      timestamptz NOT NULL DEFAULT now()
@@ -470,12 +469,9 @@ BEGIN
 END $$;
 CREATE TRIGGER t_pedidos_crear BEFORE INSERT ON pedidos FOR EACH ROW EXECUTE FUNCTION pedido_al_crear();
 
--- Historial y asignaciones automáticos
+-- Asignaciones automáticas
 CREATE FUNCTION pedido_registrar() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF TG_OP = 'INSERT' THEN   -- primer evento: lo crea el comercio
-    INSERT INTO pedido_eventos (pedido_id, estado, usuario_id) VALUES (NEW.id, 'por_recoger', NEW.comercio_id);
-  END IF;
   IF NEW.repartidor_recoge_id IS NOT NULL AND (TG_OP = 'INSERT' OR NEW.repartidor_recoge_id IS DISTINCT FROM OLD.repartidor_recoge_id) THEN
     INSERT INTO asignaciones (pedido_id, tarea, repartidor_anterior, repartidor_nuevo, hecho_por)
     VALUES (NEW.id, 'recoger', CASE WHEN TG_OP = 'UPDATE' THEN OLD.repartidor_recoge_id END, NEW.repartidor_recoge_id,
@@ -490,50 +486,20 @@ BEGIN
 END $$;
 CREATE TRIGGER t_pedidos_registrar AFTER INSERT OR UPDATE ON pedidos FOR EACH ROW EXECUTE FUNCTION pedido_registrar();
 
--- Reglas del flujo, al registrar un evento: solo se avanza en orden y los estados finales no se reabren
-CREATE FUNCTION evento_validar() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE actual estado_pedido; cod text;
-        orden constant estado_pedido[] := ARRAY['por_recoger', 'recogido', 'en_camino', 'entregado']::estado_pedido[];
+-- El estado solo avanza en orden y los estados finales no se reabren. Al cerrar se marca cerrado_en.
+--   por_recoger → en_camino | cancelado        en_camino → entregado | no_entregado
+-- Un intento fallido no cambia el estado: se reporta en pedido_eventos y el pedido sigue en camino.
+CREATE FUNCTION pedido_cambio_estado() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  SELECT estado, codigo INTO actual, cod FROM pedidos WHERE id = NEW.pedido_id FOR UPDATE;
-  IF NOT EXISTS (SELECT 1 FROM pedido_eventos WHERE pedido_id = NEW.pedido_id) THEN   -- el de la creación
-    IF NEW.estado <> 'por_recoger' THEN RAISE EXCEPTION 'Un pedido empieza en por_recoger'; END IF;
-    RETURN NEW;
+  IF NEW.estado IS NOT DISTINCT FROM OLD.estado THEN RETURN NEW; END IF;
+  IF NOT ((OLD.estado = 'por_recoger' AND NEW.estado IN ('en_camino', 'cancelado'))
+       OR (OLD.estado = 'en_camino'   AND NEW.estado IN ('entregado', 'no_entregado'))) THEN
+    RAISE EXCEPTION 'Paso no válido en %: % → %', OLD.codigo, OLD.estado, NEW.estado;
   END IF;
-  IF NEW.estado = actual THEN RAISE EXCEPTION 'El pedido % ya está en %', cod, actual; END IF;
-  IF actual IN ('entregado', 'no_entregado', 'cancelado') THEN
-    RAISE EXCEPTION 'El pedido % ya está cerrado (%)', cod, actual;
-  END IF;
-  IF NEW.estado = 'cancelado' AND actual <> 'por_recoger' THEN
-    RAISE EXCEPTION 'Solo se cancela un pedido que no se ha recogido';
-  END IF;
-  IF NEW.estado = ANY (orden) AND array_position(orden, NEW.estado) <> array_position(orden, actual) + 1 THEN
-    RAISE EXCEPTION 'Paso no válido: % → %', actual, NEW.estado;
-  END IF;
+  IF NEW.estado IN ('entregado', 'no_entregado', 'cancelado') THEN NEW.cerrado_en := now(); END IF;
   RETURN NEW;
 END $$;
-CREATE TRIGGER t_eventos_validar BEFORE INSERT ON pedido_eventos FOR EACH ROW EXECUTE FUNCTION evento_validar();
-
--- El evento actualiza el pedido (estado y, si se cerró, cerrado_en)
-CREATE FUNCTION evento_aplicar() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  UPDATE pedidos SET estado = NEW.estado,
-         cerrado_en = CASE WHEN NEW.estado IN ('entregado', 'no_entregado', 'cancelado') THEN NEW.ocurrido ELSE cerrado_en END
-   WHERE id = NEW.pedido_id AND estado IS DISTINCT FROM NEW.estado;
-  RETURN NULL;
-END $$;
-CREATE TRIGGER t_eventos_aplicar AFTER INSERT ON pedido_eventos FOR EACH ROW EXECUTE FUNCTION evento_aplicar();
-
--- Nadie cambia pedidos.estado a mano: tiene que coincidir con el último evento
-CREATE FUNCTION pedido_solo_por_evento() RETURNS trigger LANGUAGE plpgsql AS $$
-BEGIN
-  IF NEW.estado IS DISTINCT FROM OLD.estado AND NEW.estado IS DISTINCT FROM
-     (SELECT e.estado FROM pedido_eventos e WHERE e.pedido_id = NEW.id ORDER BY e.id DESC LIMIT 1) THEN
-    RAISE EXCEPTION 'El estado se cambia registrando un evento en pedido_eventos';
-  END IF;
-  RETURN NEW;
-END $$;
-CREATE TRIGGER t_pedidos_estado BEFORE UPDATE OF estado ON pedidos FOR EACH ROW EXECUTE FUNCTION pedido_solo_por_evento();
+CREATE TRIGGER t_pedidos_estado BEFORE UPDATE OF estado ON pedidos FOR EACH ROW EXECUTE FUNCTION pedido_cambio_estado();
 
 -- =====================================================================
 --  11. VISTAS PARA EL PANEL (Resumen, Comercios, Repartidores, Mapa)
@@ -545,7 +511,7 @@ SELECT dia_de(creado) AS dia,
        count(*)                                         AS pedidos,
        count(*) FILTER (WHERE estado = 'entregado')     AS entregados,
        count(*) FILTER (WHERE estado = 'no_entregado')  AS no_entregados,
-       count(*) FILTER (WHERE estado IN ('por_recoger', 'recogido', 'en_camino')) AS activos,
+       count(*) FILTER (WHERE estado IN ('por_recoger', 'en_camino')) AS activos,
        round(100.0 * count(*) FILTER (WHERE estado = 'entregado') / nullif(count(*) FILTER (WHERE estado IN ('entregado', 'no_entregado')), 0), 1) AS efectividad,
        sum(cobro) FILTER (WHERE estado = 'entregado')   AS recaudo,
        sum(tarifa) FILTER (WHERE estado = 'entregado')  AS ingresos_envio
@@ -557,7 +523,7 @@ CREATE VIEW v_repartidores AS
 SELECT r.usuario_id AS repartidor_id, u.nombre, u.estado,
        count(p.id) FILTER (WHERE p.estado = 'entregado' AND p.repartidor_entrega_id = r.usuario_id)    AS entregas,
        count(p.id) FILTER (WHERE p.estado = 'no_entregado' AND p.repartidor_entrega_id = r.usuario_id) AS no_entregas,
-       count(p.id) FILTER (WHERE p.estado IN ('por_recoger', 'recogido', 'en_camino'))                 AS activos,
+       count(p.id) FILTER (WHERE p.estado IN ('por_recoger', 'en_camino'))                 AS activos,
        (SELECT string_agg(z.nombre, ', ' ORDER BY z.nombre) FROM zonas z WHERE z.repartidor_id = r.usuario_id) AS zonas
 FROM repartidores r
 JOIN usuarios u ON u.id = r.usuario_id
@@ -615,10 +581,12 @@ SELECT * FROM (VALUES
   ('historico', 6, '-infinity'::date)
 ) AS t (periodo, orden, desde);
 
--- Hora en que se recogió cada pedido (para el tiempo de entrega)
+-- Hora en que cada pedido salió en camino (para el tiempo de entrega): sale de auditoria
 CREATE VIEW v_pedidos_tiempos AS
 SELECT p.id AS pedido_id,
-       (SELECT min(e.ocurrido) FROM pedido_eventos e WHERE e.pedido_id = p.id AND e.estado = 'recogido') AS recogido_en
+       (SELECT min(a.ocurrido) FROM auditoria a
+         WHERE a.tabla = 'pedidos' AND a.registro_id = p.id::text AND a.accion = 'editar'
+           AND a.despues ->> 'estado' = 'en_camino') AS en_camino_en
 FROM pedidos p;
 
 -- Métricas de cada comercio por periodo
@@ -632,7 +600,7 @@ SELECT p.comercio_id, pe.periodo, pe.orden,
              / nullif(count(*) FILTER (WHERE p.estado IN ('entregado', 'no_entregado')), 0), 1) AS efectividad,
        coalesce(sum(p.cobro)  FILTER (WHERE p.estado = 'entregado'), 0)::bigint AS recaudo,
        coalesce(sum(p.tarifa) FILTER (WHERE p.estado = 'entregado'), 0)::bigint AS tarifas,
-       round(avg(extract(epoch FROM p.cerrado_en - t.recogido_en) / 60) FILTER (WHERE p.estado = 'entregado')) AS minutos_promedio
+       round(avg(extract(epoch FROM p.cerrado_en - t.en_camino_en) / 60) FILTER (WHERE p.estado = 'entregado')) AS minutos_promedio
 FROM periodos pe
 JOIN pedidos p ON dia_de(p.creado) >= pe.desde
 JOIN v_pedidos_tiempos t ON t.pedido_id = p.id
@@ -648,7 +616,7 @@ SELECT p.repartidor_entrega_id AS repartidor_id, pe.periodo, pe.orden,
        round(100.0 * count(*) FILTER (WHERE p.estado = 'entregado')
              / nullif(count(*) FILTER (WHERE p.estado IN ('entregado', 'no_entregado')), 0), 1) AS efectividad,
        coalesce(sum(p.cobro) FILTER (WHERE p.estado = 'entregado'), 0)::bigint AS cobrado,
-       round(avg(extract(epoch FROM p.cerrado_en - t.recogido_en) / 60) FILTER (WHERE p.estado = 'entregado')) AS minutos_promedio,
+       round(avg(extract(epoch FROM p.cerrado_en - t.en_camino_en) / 60) FILTER (WHERE p.estado = 'entregado')) AS minutos_promedio,
        (SELECT count(*)::int FROM pedidos q WHERE q.repartidor_recoge_id = p.repartidor_entrega_id
           AND dia_de(q.creado) >= pe.desde AND q.estado NOT IN ('por_recoger', 'cancelado')) AS recogidos
 FROM periodos pe
@@ -683,8 +651,7 @@ WITH l AS (
   SELECT l.id,
          count(*) FILTER (WHERE p.estado = 'entregado' AND p.repartidor_entrega_id = l.repartidor_id)::int AS entregados,
          count(*) FILTER (WHERE p.repartidor_recoge_id = l.repartidor_id AND p.estado IN ('entregado', 'no_entregado')
-                            AND NOT (p.estado = 'entregado' AND p.repartidor_entrega_id = l.repartidor_id)
-                            AND EXISTS (SELECT 1 FROM pedido_eventos e WHERE e.pedido_id = p.id AND e.estado = 'recogido'))::int AS recogidos,
+                            AND NOT (p.estado = 'entregado' AND p.repartidor_entrega_id = l.repartidor_id))::int AS recogidos,   -- entregado y no_entregado ya pasaron por en_camino
          coalesce(sum(p.cobro) FILTER (WHERE p.estado = 'entregado' AND p.repartidor_entrega_id = l.repartidor_id), 0)::bigint AS cobrado
   FROM l
   LEFT JOIN pedidos p ON l.repartidor_id IN (p.repartidor_recoge_id, p.repartidor_entrega_id)
@@ -704,6 +671,7 @@ FROM l JOIN c ON c.id = l.id;
 --  Un trigger por tabla de datos escribe en auditoria cada INSERT (crear), UPDATE (editar)
 --  y DELETE (borrar). No se auditan las tablas que ya son un historial: pedido_eventos,
 --  asignaciones, sesiones, intentos_ingreso y la misma auditoria.
+--  Los cambios de estado de un pedido (quién lo pasó a en camino, entregado…) salen de aquí.
 -- =====================================================================
 CREATE FUNCTION auditar() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
