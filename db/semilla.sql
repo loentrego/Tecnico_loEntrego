@@ -1,5 +1,5 @@
 -- =====================================================================
---  LoEntrego · Datos iniciales (catálogos y usuarios de prueba)
+--  LoEntrego · Datos iniciales: catálogos y el usuario técnico (sin datos de ejemplo)
 --  Correr después de esquema.sql:  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/semilla.sql
 --  Las zonas (polígonos) se cargan con el SQL que genera el panel
 --  (window.LEMapa.sql()) o con ogr2ogr: ver frontend_admin/docs/zonas-geojson-postgis.md
@@ -25,24 +25,10 @@ INSERT INTO ajustes (clave, valor, descripcion) VALUES
 -- Logísticas (LoEntrego es la 1)
 INSERT INTO logisticas (nombre) VALUES ('LoEntrego');
 
--- Usuarios de prueba (los mismos de la demo). ¡Cambiar las claves en producción!
-INSERT INTO usuarios (rol, usuario, clave_hash, nombre, celular, correo, logistica_id, puede_liquidar) VALUES
-  ('admin',      'admin',      crypt('admin123',  gen_salt('bf')), 'Administrador general', '3000000001', 'admin@loentrego.com',   1,    true),
-  ('sistema',    'sistema',    crypt('sistema123', gen_salt('bf')), 'Cuenta técnica',        '3000000002', 'dev@loentrego.com',     NULL, false),
-  ('comercio',   'demo',       crypt('demo123',   gen_salt('bf')), 'Tienda Demo',           '3001112233', 'demo@ejemplo.com',      NULL, false),
-  ('repartidor', 'repartidor', crypt('reparto123', gen_salt('bf')), 'Carlos Repartidor',    '3104445566', 'carlos@ejemplo.com',    NULL, false),
-  -- Usuario técnico (admin de LoEntrego, puede liquidar) para recorrer todo el sistema. Su clave NO está
-  -- escrita aquí: solo su hash bcrypt. Es la misma clave del acceso técnico de mantenimiento.
-  ('admin',      'tecnico',    '$2a$12$WkW6b9kSLQ4XgjR0AHbm/.u/kUSQGzenwoI/0Bz3tHH5/K8j9ICHW', 'Equipo técnico', '3000000003', 'tecnico@loentrego.com', 1, true);
-
-INSERT INTO repartidores (usuario_id, documento, prefijo, contacto_emergencia_nombre, contacto_emergencia_celular)
-SELECT id, '1012345678', 'CRE', 'Contacto de prueba', '3109876543' FROM usuarios WHERE usuario = 'repartidor';
-
--- Zona de prueba: toda Bogotá para el repartidor de prueba (las reales se dibujan en el mapa)
-INSERT INTO zonas (area_id, repartidor_id, nombre, contorno)
-SELECT 1, u.id, 'Zona 1', a.contorno FROM usuarios u, areas a WHERE u.usuario = 'repartidor' AND a.id = 1;
-
-INSERT INTO comercios (id, admin_id, zona_id, tipo, direccion, detalle)
-SELECT c.id, a.id, 1, 'ecommerce', 'Calle 80 #15-20', 'Bodega' FROM usuarios c, usuarios a WHERE c.usuario = 'demo' AND a.usuario = 'admin';
+-- Única cuenta al arrancar: el usuario técnico (admin de LoEntrego, puede liquidar y entra al panel de
+-- sistema). Su clave NO está escrita aquí: solo su hash bcrypt. Es la misma clave del acceso del equipo
+-- en la página de mantenimiento. Todo lo demás (comercios, repartidores, zonas, pedidos) se crea desde el sistema.
+INSERT INTO usuarios (rol, usuario, clave_hash, nombre, celular, correo, logistica_id, puede_liquidar, acceso_sistema) VALUES
+  ('admin', 'tecnico', '$2a$12$WkW6b9kSLQ4XgjR0AHbm/.u/kUSQGzenwoI/0Bz3tHH5/K8j9ICHW', 'Equipo técnico', '3000000003', 'tecnico@loentrego.com', 1, true, true);
 
 COMMIT;

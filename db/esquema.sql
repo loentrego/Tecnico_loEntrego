@@ -94,10 +94,12 @@ CREATE TABLE usuarios (
   -- Lo que pone el sistema
   rol             rol_usuario NOT NULL,
   estado          estado_usuario NOT NULL DEFAULT 'activo',    -- el único estado: comercios y repartidores no tienen otro
-  puede_liquidar  boolean NOT NULL DEFAULT false,              -- solo algunos admins liquidan; los demás solo ven (lo da la cuenta de sistema)
+  puede_liquidar  boolean NOT NULL DEFAULT false,              -- solo algunos admins liquidan; los demás solo ven
+  acceso_sistema  boolean NOT NULL DEFAULT false,              -- admin técnico: además entra al panel de sistema y hace lo de la cuenta de sistema
   creado          timestamptz NOT NULL DEFAULT now(),
   CHECK ((rol = 'admin') = (logistica_id IS NOT NULL)),        -- todo admin tiene logística; nadie más
-  CHECK (NOT puede_liquidar OR rol = 'admin')
+  CHECK (NOT puede_liquidar OR rol = 'admin'),
+  CHECK (NOT acceso_sistema OR rol = 'admin')
 );
 CREATE INDEX usuarios_nombre_idx ON usuarios (lower(nombre));
 CREATE INDEX usuarios_logistica_idx ON usuarios (logistica_id) WHERE logistica_id IS NOT NULL;
@@ -234,7 +236,7 @@ CREATE INDEX zonas_contorno_idx ON zonas USING gist (contorno);
 CREATE INDEX zonas_repartidor_idx ON zonas (repartidor_id);
 CREATE UNIQUE INDEX zonas_nombre_uq ON zonas (lower(nombre));
 
--- Solo la cuenta de sistema activa o desactiva zonas y áreas (el admin edita zonas, pero no las apaga).
+-- Solo la cuenta de sistema (o un admin técnico, con acceso_sistema) activa o desactiva zonas y áreas.
 -- Quién: app.usuario_id, que el backend pone en cada transacción. Sin usuario no se permite, salvo una
 -- carga hecha a mano por el equipo técnico, que lo declara con  SET LOCAL app.interno = 'si'.
 CREATE FUNCTION solo_sistema_activa() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -242,7 +244,7 @@ DECLARE quien uuid := nullif(current_setting('app.usuario_id', true), '')::uuid;
 BEGIN
   IF (TG_OP = 'INSERT' AND NOT NEW.activa) OR (TG_OP = 'UPDATE' AND NEW.activa IS DISTINCT FROM OLD.activa) THEN
     IF coalesce(current_setting('app.interno', true), '') <> 'si'
-       AND NOT EXISTS (SELECT 1 FROM usuarios WHERE id = quien AND rol = 'sistema') THEN
+       AND NOT EXISTS (SELECT 1 FROM usuarios WHERE id = quien AND (rol = 'sistema' OR acceso_sistema)) THEN
       RAISE EXCEPTION 'Solo la cuenta de sistema puede activar o desactivar % ', TG_TABLE_NAME;
     END IF;
   END IF;
@@ -560,10 +562,10 @@ CREATE TABLE enlaces_registro (
 -- Enlaces de comercio y repartidor: solo los crea un admin (el comercio queda asignado a ese admin apenas
 -- envía el formulario). Enlaces de admin: solo la cuenta de sistema.
 CREATE FUNCTION enlace_validar() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE quien rol_usuario;
+DECLARE quien rol_usuario; tecnico boolean;
 BEGIN
-  SELECT rol INTO quien FROM usuarios WHERE id = NEW.creado_por;
-  IF NEW.rol = 'admin' AND quien IS DISTINCT FROM 'sistema' THEN
+  SELECT rol, acceso_sistema INTO quien, tecnico FROM usuarios WHERE id = NEW.creado_por;
+  IF NEW.rol = 'admin' AND quien IS DISTINCT FROM 'sistema' AND NOT coalesce(tecnico, false) THEN
     RAISE EXCEPTION 'Los enlaces de admin solo los crea la cuenta de sistema';
   ELSIF NEW.rol <> 'admin' AND quien IS DISTINCT FROM 'admin' THEN
     RAISE EXCEPTION 'Los enlaces de comercio y repartidor solo los crea un admin';
