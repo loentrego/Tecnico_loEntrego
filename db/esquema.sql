@@ -159,10 +159,7 @@ CREATE TABLE zonas (
   repartidor_id     uuid NOT NULL REFERENCES repartidores(usuario_id),
   -- Lo que escribe la persona
   nombre            text NOT NULL,
-  capacidad_diaria  int NOT NULL DEFAULT 12 CHECK (capacidad_diaria > 0), -- pedidos al día que aguanta
-  contorno          geometry(MultiPolygon, 4326) NOT NULL,
-  -- Lo que pone el sistema
-  creado            timestamptz NOT NULL DEFAULT now()
+  contorno          geometry(MultiPolygon, 4326) NOT NULL
 );   -- se borra sin archivar: nada la nombra (el pedido guarda el repartidor) y el historial queda en auditoria
 CREATE INDEX zonas_contorno_idx ON zonas USING gist (contorno);
 CREATE INDEX zonas_repartidor_idx ON zonas (repartidor_id);
@@ -574,23 +571,28 @@ JOIN usuarios u ON u.id = c.id
 LEFT JOIN pedidos p ON p.comercio_id = c.id
 GROUP BY c.id, u.nombre, u.estado;
 
--- Carga de cada repartidor: pedidos al día (promedio de 30 días) frente a la capacidad de sus zonas
+-- Carga de cada repartidor, solo con los pedidos (no hay capacidad guardada): sus pedidos al día
+-- (promedio de 30 días) frente al promedio de todos los repartidores. carga_pct > 100 = lleva más
+-- que el promedio; muy por encima es señal de partir su zona o sumar un repartidor.
 CREATE VIEW v_carga_repartidores AS
+WITH dias AS (
+  SELECT p.repartidor_id, dia_de(p.creado) AS dia, count(*) AS n
+  FROM pedidos p
+  WHERE p.repartidor_id IS NOT NULL AND dia_de(p.creado) > dia_de(now()) - 30
+  GROUP BY 1, 2
+), prom AS (
+  SELECT repartidor_id, avg(n) AS promedio,
+         sum(n) FILTER (WHERE dia = dia_de(now())) AS hoy
+  FROM dias GROUP BY 1
+)
 SELECT r.usuario_id AS repartidor_id, u.nombre,
-       string_agg(z.nombre, ', ' ORDER BY z.nombre) AS zonas,
-       sum(z.capacidad_diaria)::int AS capacidad_diaria,
-       round(coalesce(d.promedio, 0), 1) AS pedidos_dia_promedio,
-       round(100 * coalesce(d.promedio, 0) / nullif(sum(z.capacidad_diaria), 0)) AS carga_pct   -- más de 100 = se queda corto
+       (SELECT string_agg(z.nombre, ', ' ORDER BY z.nombre) FROM zonas z WHERE z.repartidor_id = r.usuario_id) AS zonas,
+       coalesce(pr.hoy, 0)::int AS pedidos_hoy,
+       round(coalesce(pr.promedio, 0), 1) AS pedidos_dia_promedio,
+       round(100 * coalesce(pr.promedio, 0) / nullif((SELECT avg(promedio) FROM prom), 0)) AS carga_pct
 FROM repartidores r
-JOIN usuarios u ON u.id = r.usuario_id
-JOIN zonas z ON z.repartidor_id = r.usuario_id
-LEFT JOIN LATERAL (
-  SELECT avg(n) AS promedio FROM (
-    SELECT count(*) AS n FROM pedidos p
-    WHERE p.repartidor_id = r.usuario_id AND dia_de(p.creado) > dia_de(now()) - 30
-    GROUP BY dia_de(p.creado)) s
-) d ON true
-GROUP BY r.usuario_id, u.nombre, d.promedio;
+JOIN usuarios u ON u.id = r.usuario_id AND u.estado = 'activo'
+LEFT JOIN prom pr ON pr.repartidor_id = r.usuario_id;
 
 -- =====================================================================
 --  12. MÉTRICAS (se calculan en vivo desde los pedidos: no hay tablas de métricas)

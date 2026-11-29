@@ -80,7 +80,7 @@
     intentos_ingreso: ['usuario', 'exitoso'],
     areas: ['nombre', null],
     repartidores: ['documento', 'prefijo'],
-    zonas: ['nombre', 'creado'],
+    zonas: ['nombre', null],
     comercios: ['tipo', null],
     pedidos: ['destinatario_nombre', 'tarifa'],
     pedido_eventos: ['estado', 'ocurrido'],
