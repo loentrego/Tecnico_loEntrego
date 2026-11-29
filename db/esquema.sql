@@ -214,7 +214,6 @@ CREATE TABLE pedidos (
   comercio_id            uuid NOT NULL REFERENCES comercios(id), -- quien lo creó (el comercio es su propia cuenta)
   repartidor_recoge_id   uuid REFERENCES repartidores(usuario_id), -- lo recoge en el comercio
   repartidor_entrega_id  uuid REFERENCES repartidores(usuario_id), -- lo lleva al destinatario (puede ser el mismo)
-  pedido_origen_id       uuid REFERENCES pedidos(id),            -- reintento de un "no entregado"
   -- Lo que escribe la persona
   destinatario_nombre    text NOT NULL,
   destinatario_telefono  text NOT NULL CHECK (destinatario_telefono ~ '^[0-9]{7,10}$'),
@@ -225,7 +224,6 @@ CREATE TABLE pedidos (
   tarifa                 integer NOT NULL CHECK (tarifa >= 0),   -- envío congelado al crear
   fuera_de_zona          boolean NOT NULL DEFAULT false,         -- la dirección cayó en un hueco: se usó la zona más cercana
   estado                 estado_pedido NOT NULL DEFAULT 'por_recoger', -- el último evento; cambia solo registrando un evento
-  intentos               smallint NOT NULL DEFAULT 1 CHECK (intentos >= 1),
   creado                 timestamptz NOT NULL DEFAULT now(),     -- se entrega al día siguiente
   cerrado_en             timestamptz,                            -- cuando llega a entregado/no_entregado/cancelado (con esto se liquida)
   CHECK (estado IN ('por_recoger', 'cancelado') OR repartidor_recoge_id IS NOT NULL),
@@ -284,8 +282,6 @@ CREATE TABLE evidencias (
   tipo        text NOT NULL CHECK (tipo IN ('foto_entrega', 'foto_fachada')),
   -- Lo que pone el sistema
   llave       text NOT NULL UNIQUE,                              -- ruta en el almacenamiento (p. ej. evidencias/2026/11/91ab.jpg)
-  tipo_mime   text NOT NULL CHECK (tipo_mime IN ('image/jpeg', 'image/png', 'image/webp')),
-  bytes       int NOT NULL CHECK (bytes BETWEEN 1 AND 8388608),  -- máximo 8 MB
   creado      timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX evidencias_pedido_idx ON evidencias (pedido_id);

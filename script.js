@@ -33,7 +33,7 @@
     pedidos: 'Cada envío: destinatario, dirección, cobro contraentrega, tarifa, estado y dos repartidores: el que lo recoge (zona del comercio) y el que lo entrega (zona del destinatario); pueden ser el mismo.',
     pedido_eventos: 'Cada cambio de estado del pedido: quién, cuándo y, si no se entregó, el motivo. Registrar un evento es la forma de cambiar el estado (la base valida el paso).',
     asignaciones: 'Dato auxiliar: cada cambio de repartidor del pedido: quién lo tenía, a quién pasó, la hora y quién lo hizo. Se llena sola.',
-    evidencias: 'Foto de la entrega (o de la fachada si no se pudo entregar); no hay firmas. Guarda con la ficha de la imagen: dónde está guardada, formato y tamaño. Son los únicos archivos por ahora.',
+    evidencias: 'Foto de la entrega (o de la fachada si no se pudo entregar); no hay firmas. Solo guarda dónde está la foto (llave): tamaño y formato los sabe el almacenamiento, y el backend revisa al subirla que sea JPG, PNG o WebP de máximo 8 MB.',
     liquidaciones_comercio: 'Un corte de cuentas con un comercio: quién lo hizo, cuándo y si ya se pagó. Lo cobrado menos los envíos sale de sus pedidos cerrados desde el corte anterior. Negativo = el comercio debe.',
     liquidaciones_repartidor: 'Un corte de cuentas con un repartidor: lo que entregó y si ya se pagó. Sus entregas ($5.000 c/u), recogidas que no entregó él ($3.000 c/u) y el efectivo que cobró salen de los pedidos del periodo; guarda la tarifa de pago vigente ese día.',
     solicitudes_comercio: 'Formulario "Únete" de la web. Se sigue hasta que se convierte en comercio.',
