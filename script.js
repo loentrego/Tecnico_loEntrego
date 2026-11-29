@@ -41,7 +41,7 @@
     estado_canales: 'Lo que muestra la página de mantenimiento para cada canal.',
     mantenimientos: 'Ventanas de mantenimiento con su hora estimada de regreso.',
     ajustes: 'Valores generales: pago al repartidor por entrega y por recogida, horario, y los correos, teléfonos y redes de la web (se editan en el panel de sistema).',
-    auditoria: 'Quién cambió qué, con el antes y el después.',
+    auditoria: 'Cada cambio de cualquier tipo en las tablas de datos (crear, editar, borrar), escrito solo por triggers: quién, a qué hora, y al editar solo las columnas que cambiaron (antes y después). Por eso las tablas no tienen "actualizado". También los ingresos.',
   };
 
   // ---------- Portada: cifras ----------
@@ -80,7 +80,7 @@
     intentos_ingreso: ['usuario', 'exitoso'],
     areas: ['nombre', null],
     repartidores: ['documento', 'prefijo'],
-    zonas: ['nombre', null],
+    zonas: ['nombre', 'creado'],
     comercios: ['tipo', null],
     pedidos: ['destinatario_nombre', 'tarifa'],
     pedido_eventos: ['estado', 'ocurrido'],

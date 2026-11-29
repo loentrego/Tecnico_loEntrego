@@ -15,7 +15,8 @@
 --    · Dinero en pesos colombianos, entero (bigint): no hay centavos.
 --    · Fechas con zona horaria (timestamptz). La operación es en America/Bogota.
 --    · Coordenadas WGS84 (SRID 4326). Puntos como geography; polígonos como geometry.
---    · Las tablas no guardan "actualizado": cada cambio queda en auditoria (quién, cuándo, antes y después).
+--    · Cada tabla guarda cuándo se creó (creado). Lo que se edita o se borra después lo registra
+--      auditoria sola, con triggers: quién, a qué hora, qué cambió (antes y después). No hay "actualizado".
 -- =====================================================================
 
 BEGIN;
@@ -153,7 +154,9 @@ CREATE TABLE zonas (
   -- Lo que escribe la persona
   nombre            text NOT NULL,
   capacidad_diaria  int NOT NULL DEFAULT 12 CHECK (capacidad_diaria > 0), -- pedidos al día que aguanta
-  contorno          geometry(MultiPolygon, 4326) NOT NULL
+  contorno          geometry(MultiPolygon, 4326) NOT NULL,
+  -- Lo que pone el sistema
+  creado            timestamptz NOT NULL DEFAULT now()
 );   -- se borra sin archivar: nada la nombra (el pedido guarda el repartidor) y el historial queda en auditoria
 CREATE INDEX zonas_contorno_idx ON zonas USING gist (contorno);
 CREATE INDEX zonas_repartidor_idx ON zonas (repartidor_id);
@@ -398,7 +401,10 @@ CREATE TABLE ajustes (
   descripcion  text                                -- nota fija para quien lee la base; el panel no la toca
 );
 
--- Auditoría: quién cambió qué (la llena el backend o triggers)
+-- Auditoría: cada cambio de cualquier tipo (crear, editar, borrar) en las tablas de datos.
+-- La llenan solos los triggers de la sección 13; el backend solo registra los ingresos ('ingresar').
+-- Quién: el backend lo dice en cada transacción con  SET LOCAL app.usuario_id = '<uuid>'  (y app.ip);
+-- si no lo dice, queda vacío = lo hizo el sistema. Al editar se guardan solo las columnas que cambiaron.
 CREATE TABLE auditoria (
   -- Llaves
   id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -406,13 +412,14 @@ CREATE TABLE auditoria (
   tabla        text NOT NULL,
   registro_id  text NOT NULL,
   -- Lo que pone el sistema
-  accion       text NOT NULL CHECK (accion IN ('crear', 'editar', 'archivar', 'borrar', 'ingresar')),
+  accion       text NOT NULL CHECK (accion IN ('crear', 'editar', 'borrar', 'ingresar')),
   antes        jsonb,
   despues      jsonb,
   ip           inet,
   ocurrido     timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX auditoria_registro_idx ON auditoria (tabla, registro_id, ocurrido DESC);
+CREATE INDEX auditoria_usuario_idx ON auditoria (usuario_id, ocurrido DESC);
 
 -- =====================================================================
 --  10. FUNCIONES DE TERRITORIO Y AUTOASIGNACIÓN
@@ -631,5 +638,53 @@ FROM periodos pe
 JOIN pedidos p ON dia_de(p.creado) >= pe.desde AND p.repartidor_id IS NOT NULL
 JOIN v_pedidos_tiempos t ON t.pedido_id = p.id
 GROUP BY p.repartidor_id, pe.periodo, pe.orden;
+
+
+-- =====================================================================
+--  13. AUDITORÍA AUTOMÁTICA
+--  Un trigger por tabla de datos escribe en auditoria cada INSERT (crear), UPDATE (editar)
+--  y DELETE (borrar). No se auditan las tablas que ya son un historial: pedido_eventos,
+--  asignaciones, sesiones, intentos_ingreso y la misma auditoria.
+-- =====================================================================
+CREATE FUNCTION auditar() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  secretos text[] := ARRAY['clave_hash', 'token', 'token_hash'];   -- se anota que cambió, nunca el valor
+  ruido    text[] := ARRAY['contador_pedidos'];                     -- sube con cada guía: no se anota
+  viejo jsonb; nuevo jsonb; antes jsonb; despues jsonb; k text;
+BEGIN
+  IF TG_OP <> 'INSERT' THEN viejo := to_jsonb(OLD); END IF;
+  IF TG_OP <> 'DELETE' THEN nuevo := to_jsonb(NEW); END IF;
+  IF TG_OP = 'UPDATE' THEN
+    SELECT jsonb_object_agg(c, viejo -> c), jsonb_object_agg(c, nuevo -> c) INTO antes, despues
+    FROM jsonb_object_keys(nuevo) c
+    WHERE nuevo -> c IS DISTINCT FROM viejo -> c AND c <> ALL (ruido);
+    IF despues IS NULL THEN RETURN NULL; END IF;                    -- no cambió nada que importe
+  ELSE
+    antes := viejo; despues := nuevo;
+  END IF;
+  FOREACH k IN ARRAY secretos LOOP
+    IF antes ? k THEN antes := jsonb_set(antes, ARRAY[k], '"(oculto)"'); END IF;
+    IF despues ? k THEN despues := jsonb_set(despues, ARRAY[k], '"(oculto)"'); END IF;
+  END LOOP;
+  INSERT INTO auditoria (usuario_id, tabla, registro_id, accion, antes, despues, ip)
+  VALUES (nullif(current_setting('app.usuario_id', true), '')::uuid, TG_TABLE_NAME,
+          coalesce(nuevo, viejo) ->> TG_ARGV[0],
+          CASE TG_OP WHEN 'INSERT' THEN 'crear' WHEN 'UPDATE' THEN 'editar' ELSE 'borrar' END,
+          antes, despues, nullif(current_setting('app.ip', true), '')::inet);
+  RETURN NULL;
+END $$;
+
+DO $$
+DECLARE t record;
+BEGIN
+  FOR t IN SELECT * FROM (VALUES
+    ('usuarios', 'id'), ('repartidores', 'usuario_id'), ('comercios', 'id'), ('areas', 'id'), ('zonas', 'id'),
+    ('pedidos', 'id'), ('evidencias', 'id'), ('liquidaciones_comercio', 'id'), ('liquidaciones_repartidor', 'id'),
+    ('solicitudes_comercio', 'id'), ('enlaces_registro', 'id'), ('estado_canales', 'canal'),
+    ('mantenimientos', 'id'), ('ajustes', 'clave')) v(tabla, llave)
+  LOOP
+    EXECUTE format('CREATE TRIGGER t_%s_auditar AFTER INSERT OR UPDATE OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION auditar(%L)', t.tabla, t.tabla, t.llave);
+  END LOOP;
+END $$;
 
 COMMIT;
