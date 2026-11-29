@@ -18,21 +18,24 @@ paso() { printf '\n\033[1;32m==> %s\033[0m\n' "$*"; }
 aviso() { printf '\033[1;33m%s\033[0m\n' "$*"; }
 [ "$(id -u)" = 0 ] || { echo "Córrelo con sudo."; exit 1; }
 
+# git como root sobre carpetas de otros usuarios: se permite solo esa carpeta, en ese comando (nada global)
+g() { local dir=$1; shift; git -c safe.directory="$dir" -C "$dir" "$@"; }
 # Clona el repo o lo trae al día (solo avanza: si alguien cambió archivos a mano en el servidor, avisa y para)
 traer() {
   local repo=$1 dir=$2
   if [ -d "$dir/.git" ]; then
-    git -C "$dir" pull -q --ff-only origin main || { echo "No pude actualizar $dir (¿cambios hechos a mano ahí?). Revísalo con: git -C $dir status"; exit 1; }
+    g "$dir" pull -q --ff-only origin main || { echo "No pude actualizar $dir (¿cambios hechos a mano ahí?). Revísalo con: git -C $dir status"; exit 1; }
   elif [ -d "$dir" ] && [ -n "$(ls -A "$dir" 2>/dev/null)" ]; then
     echo "$dir ya tiene archivos pero no es un repo de git. Muévelo (mv $dir $dir.viejo) y vuelve a correr."; exit 1
   else
     rm -rf "$dir"; git clone -q "$GH/$repo.git" "$dir"
   fi
-  echo "  $repo → $dir ($(git -C "$dir" log -1 --format='%h %cr'))"
+  echo "  $repo → $dir ($(g "$dir" log -1 --format='%h %cr'))"
 }
 
 paso "Código desde GitHub"
-git config --global --add safe.directory '*' 2>/dev/null || true
+# Una versión anterior de este script dejó safe.directory='*' en la configuración de root: se quita
+git config --global --unset-all safe.directory '^\*$' 2>/dev/null || true
 mkdir -p "$R/www"
 traer Frontend_MainWeb      "$R/www/web"
 traer Frontend_AppWeb       "$R/www/app"
@@ -51,8 +54,9 @@ ln -sfn "$R/www/links/registro-comun.js" "$R/www/registro/registro-comun.js"
 chown -R despliegue:despliegue "$R/www"
 
 paso "API: dependencias y carpeta"
-( cd "$R/backend" && npm ci --omit=dev --no-audit --no-fund --loglevel=error )
+# Las dependencias se instalan como el usuario de la app (sin root): sus scripts no pueden tocar el sistema
 chown -R "$APP_USER":"$APP_USER" "$R/backend"
+sudo -u "$APP_USER" -H bash -c "cd '$R/backend' && npm ci --omit=dev --no-audit --no-fund --loglevel=error"
 if [ -d "$R/api" ] && [ ! -L "$R/api" ]; then
   rmdir "$R/api" 2>/dev/null || { echo "$R/api tiene archivos de antes. Muévelo (mv $R/api $R/api.viejo) y vuelve a correr."; exit 1; }
 fi
@@ -96,6 +100,7 @@ DIR="$R/tecnico/vps"
 install -m 644 "$DIR/nginx-comun.conf" /etc/nginx/snippets/loentrego-comun.conf
 install -m 644 "$DIR/nginx-seguridad.conf" /etc/nginx/snippets/loentrego-seguridad.conf
 install -m 644 "$DIR/nginx-api.conf" /etc/nginx/snippets/loentrego-api.conf
+rm -f /etc/nginx/conf.d/loentrego-sitio.conf
 # El archivo de los sitios lo modificó certbot (HTTPS): no se reemplaza, solo se le agrega lo que falte.
 SITIO=/etc/nginx/sites-available/loentrego
 cp -a "$SITIO" /root/nginx-loentrego.antes
@@ -126,6 +131,6 @@ for h in loentrego.com app.loentrego.com admin.loentrego.com; do
   printf '  https://%-22s → %s\n' "$h" "$(curl -s -o /dev/null -w '%{http_code}' "https://$h/")"
 done
 printf '  %-30s → %s\n' "https://app.loentrego.com/api/salud" "$(curl -s -o /dev/null -w '%{http_code}' https://app.loentrego.com/api/salud)"
-echo "  (503 en los sitios = mantenimiento, es lo esperado; la API responde 200 aunque estén en mantenimiento)"
+echo "  (503 = mantenimiento, es lo esperado: sitios y API quedan cerrados salvo para quien entra con el candado)"
 echo
 echo "Listo. Entra: https://admin.loentrego.com → candado al pie → clave → usuario tecnico."
