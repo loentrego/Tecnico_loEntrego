@@ -3,7 +3,7 @@
 --
 --  Un solo esquema para todo el ecosistema:
 --    web (formularios) · AppWeb (comercios y repartidores) · panel admin
---    · página de mantenimiento · métricas de redes.
+--    · panel de sistema · página de mantenimiento.
 --
 --  Cómo correrlo (base vacía):
 --    psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/esquema.sql
@@ -60,6 +60,9 @@ CREATE TYPE sitio AS ENUM ('web', 'app', 'admin');   -- los sitios que se pueden
 -- =====================================================================
 -- Día en Bogotá de una fecha y hora (no depende de la zona horaria del servidor)
 CREATE FUNCTION dia_de(t timestamptz) RETURNS date LANGUAGE sql IMMUTABLE AS $$ SELECT (t AT TIME ZONE 'America/Bogota')::date $$;
+-- Jornada de trabajo: va de las 2:00 a. m. a las 2:00 a. m. del día siguiente (hora de Bogotá).
+-- Lo que pasa a la 1:30 a. m. del martes es de la jornada del lunes. Igual que el cierre de sesiones.
+CREATE FUNCTION jornada_de(t timestamptz) RETURNS date LANGUAGE sql IMMUTABLE AS $$ SELECT ((t AT TIME ZONE 'America/Bogota') - interval '2 hours')::date $$;
 
 -- =====================================================================
 --  1. USUARIOS Y ACCESO
@@ -161,7 +164,7 @@ CREATE TABLE areas (
   nombre        text NOT NULL,
   tarifa        numeric(12,2) NOT NULL CHECK (tarifa >= 0), -- envío en pesos
   activa        boolean NOT NULL DEFAULT true,        -- si hay cobertura
-  contorno      geometry(MultiPolygon, 4326) CHECK (contorno IS NULL OR ST_IsValid(contorno))   -- límite del área (PostGIS)
+  contorno      geometry(MultiPolygon, 4326) NOT NULL CHECK (ST_IsValid(contorno))   -- límite del área: fuera de las áreas activas no se entrega
 );
 CREATE INDEX areas_contorno_idx ON areas USING gist (contorno);
 
@@ -256,7 +259,7 @@ CREATE TABLE pedidos (
   repartidor_entrega_id  uuid REFERENCES repartidores(usuario_id), -- lo lleva al destinatario (puede ser el mismo)
   -- Lo que escribe la persona
   destinatario_nombre    text NOT NULL,
-  destinatario_telefono  text NOT NULL CHECK (destinatario_telefono ~ '^[0-9]{7,10}$'),
+  destinatario_telefono  text NOT NULL CHECK (destinatario_telefono ~ '^3[0-9]{9}$'), -- solo celular (con WhatsApp), no fijos
   direccion              text NOT NULL,
   notas                  text,
   cobro                  numeric(12,2) NOT NULL DEFAULT 0 CHECK (cobro >= 0), -- contraentrega; 0 = ya pagado
@@ -267,19 +270,20 @@ CREATE TABLE pedidos (
   creado                 timestamptz NOT NULL DEFAULT now(),     -- se entrega al día siguiente
   en_camino_en           timestamptz,                            -- cuando salió en camino (lo pone la base; para el tiempo de entrega)
   cerrado_en             timestamptz,                            -- cuando llega a entregado/no_entregado/cancelado
-  liquidado_comercio     boolean NOT NULL DEFAULT false,         -- ya entró en una liquidación del comercio
-  liquidado_recoge       boolean NOT NULL DEFAULT false,         -- ya se le liquidó al que lo recogió
-  liquidado_entrega      boolean NOT NULL DEFAULT false,         -- ya se le liquidó al que lo entregó
+  liquidado_comercio     boolean NOT NULL DEFAULT false,         -- ya se le liquidó al comercio (solo lo marca una liquidación)
+  liquidado_recoge       boolean NOT NULL DEFAULT false,         -- ya se le pagó la recogida a quien lo recogió
+  liquidado_entrega      boolean NOT NULL DEFAULT false,         -- ya se le pagó la entrega a quien lo entregó
   CHECK (estado IN ('por_recoger', 'cancelado') OR repartidor_recoge_id IS NOT NULL),
   CHECK (estado <> 'entregado' OR repartidor_entrega_id IS NOT NULL),
-  CHECK (estado IN ('entregado', 'no_entregado', 'cancelado')   -- solo un pedido cerrado se liquida
+  CHECK (estado = 'entregado'                                     -- solo un pedido ENTREGADO se liquida
          OR NOT (liquidado_comercio OR liquidado_recoge OR liquidado_entrega))
 );
 CREATE INDEX pedidos_comercio_idx   ON pedidos (comercio_id, creado DESC);
 CREATE INDEX pedidos_comercio_dia_idx ON pedidos (comercio_id, dia_de(creado));
 CREATE INDEX pedidos_recoge_idx     ON pedidos (repartidor_recoge_id) WHERE repartidor_recoge_id IS NOT NULL;
 CREATE INDEX pedidos_entrega_idx    ON pedidos (repartidor_entrega_id) WHERE repartidor_entrega_id IS NOT NULL;
-CREATE INDEX pedidos_por_liq_com_idx ON pedidos (comercio_id) WHERE NOT liquidado_comercio AND estado IN ('entregado', 'no_entregado', 'cancelado');
+CREATE INDEX pedidos_por_liq_com_idx ON pedidos (comercio_id) WHERE NOT liquidado_comercio AND estado = 'entregado';
+CREATE INDEX pedidos_jornada_idx     ON pedidos (jornada_de(cerrado_en)) WHERE estado = 'entregado';
 CREATE INDEX pedidos_activos_idx    ON pedidos (estado) WHERE estado IN ('por_recoger', 'en_camino');
 CREATE INDEX pedidos_dia_idx        ON pedidos (dia_de(creado));
 
@@ -292,6 +296,37 @@ BEGIN
   RETURN OLD;
 END $$;
 CREATE TRIGGER t_pedidos_borrar BEFORE DELETE ON pedidos FOR EACH ROW EXECUTE FUNCTION pedido_borrar();
+
+-- Lo que no se toca a mano:
+--   · código, comercio y fecha de creación: nunca.
+--   · en_camino_en y cerrado_en: solo los pone el cambio de estado.
+--   · las marcas liquidado_*: solo las pone una liquidación (que avisa con app.liquidando).
+--   · un pedido cerrado (entregado, no entregado o cancelado) ya no se edita.
+CREATE FUNCTION pedido_proteger() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE liquidando boolean := coalesce(current_setting('app.liquidando', true), '') = 'si';
+BEGIN
+  IF NEW.codigo <> OLD.codigo OR NEW.comercio_id <> OLD.comercio_id OR NEW.creado <> OLD.creado THEN
+    RAISE EXCEPTION 'El código, el comercio y la fecha de creación de un pedido no se cambian';
+  END IF;
+  IF NEW.estado = OLD.estado AND (NEW.en_camino_en IS DISTINCT FROM OLD.en_camino_en OR NEW.cerrado_en IS DISTINCT FROM OLD.cerrado_en) THEN
+    RAISE EXCEPTION 'Las horas de salida y cierre las pone la base';
+  END IF;
+  IF (NEW.liquidado_comercio, NEW.liquidado_recoge, NEW.liquidado_entrega)
+     IS DISTINCT FROM (OLD.liquidado_comercio, OLD.liquidado_recoge, OLD.liquidado_entrega) THEN
+    IF NOT liquidando THEN RAISE EXCEPTION 'Un pedido se marca liquidado solo al hacer una liquidación'; END IF;
+    IF (OLD.liquidado_comercio AND NOT NEW.liquidado_comercio) OR (OLD.liquidado_recoge AND NOT NEW.liquidado_recoge)
+       OR (OLD.liquidado_entrega AND NOT NEW.liquidado_entrega) THEN
+      RAISE EXCEPTION 'Una liquidación no se deshace';
+    END IF;
+  END IF;
+  IF OLD.estado IN ('entregado', 'no_entregado', 'cancelado')
+     AND (to_jsonb(NEW) - ARRAY['liquidado_comercio', 'liquidado_recoge', 'liquidado_entrega'])
+         IS DISTINCT FROM (to_jsonb(OLD) - ARRAY['liquidado_comercio', 'liquidado_recoge', 'liquidado_entrega']) THEN
+    RAISE EXCEPTION 'El pedido % está % y ya no se edita', OLD.codigo, OLD.estado;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER t_pedidos_proteger BEFORE UPDATE ON pedidos FOR EACH ROW EXECUTE FUNCTION pedido_proteger();
 
 -- Eventos: todo lo que se sale del proceso normal de un pedido, lo reporte quien lo reporte
 -- (comercio, repartidor o admin): quién avisó, por qué, su nota y cuándo. Cada intento de entrega
@@ -327,19 +362,20 @@ CREATE INDEX evidencias_pedido_idx ON evidencias (pedido_id);
 
 -- =====================================================================
 --  7. DINERO: liquidación de comercios y de repartidores (panel admin → Liquidación)
---  Solo se liquidan pedidos cerrados (entregado, no entregado o cancelado). Al hacer el corte, la base
---  toma los que aún no están liquidados, los marca en el pedido (liquidado_*) y guarda los montos.
---  Un pedido nunca entra dos veces, aunque se hagan dos cortes al tiempo: la marca bloquea la fila.
+--  Solo se liquidan pedidos ENTREGADOS. No es automática: la hace el admin con el botón "Liquidar".
+--  La base toma los entregados que faltan, los marca en el pedido (liquidado_comercio, liquidado_recoge,
+--  liquidado_entrega) y guarda los montos. Un pedido nunca entra dos veces, aunque se liquide dos veces
+--  a la vez: la marca bloquea la fila.
 -- =====================================================================
 
--- Comercio: lo cobrado contraentrega menos las tarifas de envío de sus pedidos entregados
+-- Comercio: lo cobrado contraentrega menos las tarifas de sus pedidos entregados que no se le han liquidado
 CREATE TABLE liquidaciones_comercio (
   -- Llaves
   id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   comercio_id    uuid NOT NULL REFERENCES comercios(id),
   hecha_por      uuid NOT NULL REFERENCES usuarios(id),
   -- Lo que pone el sistema
-  pedidos        int NOT NULL DEFAULT 0,                         -- cuántos pedidos cerrados entraron
+  pedidos        int NOT NULL DEFAULT 0,                         -- cuántos entregados entraron
   monto          numeric(12,2) NOT NULL DEFAULT 0,               -- cobrado menos envíos; negativo = el comercio debe
   pagada_en      timestamptz,                                    -- vacío = por pagar
   creado         timestamptz NOT NULL DEFAULT now()
@@ -348,37 +384,41 @@ CREATE INDEX liq_comercio_idx ON liquidaciones_comercio (comercio_id, creado DES
 
 CREATE FUNCTION liquidar_comercio() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  PERFORM set_config('app.liquidando', 'si', true);
   WITH p AS (
     UPDATE pedidos SET liquidado_comercio = true
-     WHERE comercio_id = NEW.comercio_id AND NOT liquidado_comercio
-       AND estado IN ('entregado', 'no_entregado', 'cancelado')
-    RETURNING estado, cobro, tarifa)
-  SELECT count(*), coalesce(sum(cobro - tarifa) FILTER (WHERE estado = 'entregado'), 0)
-    INTO NEW.pedidos, NEW.monto FROM p;
-  IF NEW.pedidos = 0 THEN RAISE EXCEPTION 'El comercio no tiene pedidos cerrados por liquidar'; END IF;
+     WHERE comercio_id = NEW.comercio_id AND estado = 'entregado' AND NOT liquidado_comercio
+    RETURNING cobro, tarifa)
+  SELECT count(*), coalesce(sum(cobro - tarifa), 0) INTO NEW.pedidos, NEW.monto FROM p;
+  PERFORM set_config('app.liquidando', '', true);
+  IF NEW.pedidos = 0 THEN RAISE EXCEPTION 'El comercio no tiene pedidos entregados por liquidar'; END IF;
   RETURN NEW;
 END $$;
 CREATE TRIGGER t_liquidar_comercio BEFORE INSERT ON liquidaciones_comercio FOR EACH ROW EXECUTE FUNCTION liquidar_comercio();
 
--- Repartidor: lo que se le paga por los pedidos que entregó y por los que recogió y no entregó él
--- (quedó no entregado, o lo entregó otro); si él mismo lo recoge y lo entrega, cobra solo la entrega.
--- Lo que debe entregar es el efectivo de sus entregas menos su pago (se revisa a mano en bodega).
+-- Repartidor: se liquida por JORNADA (de 2:00 a. m. a 2:00 a. m.), una vez por jornada, con los pedidos
+-- ENTREGADOS en esa jornada: $5.000 por cada uno que entregó y $3.000 por cada uno que recogió y
+-- entregó otro (si él mismo lo recoge y lo entrega, solo cuenta la entrega). Lo que debe entregar es el
+-- efectivo de sus entregas menos su pago (se revisa a mano en bodega). El detalle de una liquidación son
+-- sus pedidos entregados en esa jornada.
 CREATE TABLE liquidaciones_repartidor (
   -- Llaves
   id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   repartidor_id  uuid NOT NULL REFERENCES repartidores(usuario_id),
   hecha_por      uuid NOT NULL REFERENCES usuarios(id),
+  -- Lo que escribe la persona
+  jornada        date NOT NULL DEFAULT jornada_de(now()),        -- la de hoy, salvo que el admin liquide una pasada
   -- Lo que pone el sistema
   entregados     int NOT NULL DEFAULT 0,
-  recogidos      int NOT NULL DEFAULT 0,                         -- recogidos que no entregó él
+  recogidos      int NOT NULL DEFAULT 0,                         -- recogidos que entregó otro
   pago_entrega   numeric(12,2) NOT NULL,                         -- de ajustes al liquidar: si cambia, lo pasado no cambia
   pago_recogida  numeric(12,2) NOT NULL,
   cobrado        numeric(12,2) NOT NULL DEFAULT 0,               -- efectivo contraentrega de sus entregas
   pago           numeric(12,2) GENERATED ALWAYS AS (entregados * pago_entrega + recogidos * pago_recogida) STORED,
   monto          numeric(12,2) GENERATED ALWAYS AS (cobrado - entregados * pago_entrega - recogidos * pago_recogida) STORED, -- lo que debe entregar (negativo = se le paga)
-  creado         timestamptz NOT NULL DEFAULT now()
+  creado         timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (repartidor_id, jornada)                                -- una liquidación por repartidor y jornada
 );
-CREATE INDEX liq_repartidor_idx ON liquidaciones_repartidor (repartidor_id, creado DESC);
 
 CREATE FUNCTION liquidar_repartidor() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE recogidos_todos int;
@@ -386,18 +426,22 @@ BEGIN
   NEW.pago_entrega  := (SELECT (valor #>> '{}')::numeric FROM ajustes WHERE clave = 'pago_entrega');
   NEW.pago_recogida := (SELECT (valor #>> '{}')::numeric FROM ajustes WHERE clave = 'pago_recogida');
   IF NEW.pago_entrega IS NULL OR NEW.pago_recogida IS NULL THEN RAISE EXCEPTION 'Faltan pago_entrega o pago_recogida en ajustes'; END IF;
+  PERFORM set_config('app.liquidando', 'si', true);
   WITH e AS (
     UPDATE pedidos SET liquidado_entrega = true
-     WHERE repartidor_entrega_id = NEW.repartidor_id AND NOT liquidado_entrega AND estado = 'entregado'
+     WHERE repartidor_entrega_id = NEW.repartidor_id AND estado = 'entregado' AND NOT liquidado_entrega
+       AND jornada_de(cerrado_en) = NEW.jornada
     RETURNING cobro)
   SELECT count(*), coalesce(sum(cobro), 0) INTO NEW.entregados, NEW.cobrado FROM e;
   WITH g AS (
     UPDATE pedidos SET liquidado_recoge = true
-     WHERE repartidor_recoge_id = NEW.repartidor_id AND NOT liquidado_recoge AND estado IN ('entregado', 'no_entregado')
-    RETURNING (estado = 'entregado' AND repartidor_entrega_id = NEW.repartidor_id) AS el_mismo)
+     WHERE repartidor_recoge_id = NEW.repartidor_id AND estado = 'entregado' AND NOT liquidado_recoge
+       AND jornada_de(cerrado_en) = NEW.jornada
+    RETURNING repartidor_entrega_id = NEW.repartidor_id AS el_mismo)
   SELECT count(*) FILTER (WHERE NOT el_mismo), count(*) INTO NEW.recogidos, recogidos_todos FROM g;
+  PERFORM set_config('app.liquidando', '', true);
   IF NEW.entregados = 0 AND recogidos_todos = 0 THEN
-    RAISE EXCEPTION 'El repartidor no tiene pedidos cerrados por liquidar';
+    RAISE EXCEPTION 'El repartidor no tiene pedidos entregados por liquidar en la jornada %', NEW.jornada;
   END IF;
   RETURN NEW;
 END $$;
@@ -510,13 +554,16 @@ CREATE INDEX auditoria_usuario_idx ON auditoria (usuario_id, ocurrido DESC);
 --  10. FUNCIONES DE TERRITORIO Y AUTOASIGNACIÓN
 -- =====================================================================
 
--- Zona para un punto: la que lo contiene o, si cae en un hueco, la más cercana.
--- Devuelve lo que necesita el pedido: el repartidor de la zona (si está activo) y la tarifa de su área.
+-- Zona para un punto. Solo se entrega dentro de las áreas activas: si el punto cae fuera, no devuelve
+-- nada y el backend le avisa al cliente que está fuera de la zona de cobertura. Dentro de un área, es la
+-- zona activa que lo contiene o, si cae en un hueco entre zonas, la más cercana de esa misma área.
+-- Devuelve lo que necesita el pedido: el repartidor de la zona (si está activo) y la tarifa del área.
 -- Las coordenadas solo se usan aquí, en el momento: no se guardan.
 CREATE FUNCTION zona_para_punto(lat double precision, lon double precision)
 RETURNS TABLE (id integer, nombre text, dentro boolean, repartidor_id uuid, tarifa numeric) LANGUAGE sql STABLE AS $$
   WITH p AS (SELECT ST_SetSRID(ST_MakePoint(lon, lat), 4326) AS g),
-  vivas AS (SELECT z.*, a.tarifa FROM zonas z JOIN areas a ON a.id = z.area_id AND a.activa WHERE z.activa),
+  a AS (SELECT ar.id, ar.tarifa FROM areas ar, p WHERE ar.activa AND ST_Covers(ar.contorno, p.g) ORDER BY ar.id LIMIT 1),
+  vivas AS (SELECT z.*, a.tarifa FROM zonas z JOIN a ON a.id = z.area_id WHERE z.activa),
   z AS (
     (SELECT v.id, v.nombre, true AS dentro, v.repartidor_id, v.tarifa FROM vivas v, p
       WHERE ST_Covers(v.contorno, p.g)
@@ -667,9 +714,8 @@ FROM periodos pe
 JOIN pedidos p ON dia_de(p.creado) >= pe.desde
 GROUP BY p.comercio_id, pe.periodo, pe.orden;
 
--- Métricas de cada repartidor por periodo (se le evalúa solo por estos números)
+-- Métricas de cada repartidor por periodo, por ahora solo de entrega (los pedidos que le tocaba entregar)
 CREATE VIEW v_metricas_repartidor AS
--- Las entregas se le cuentan al que entrega; las recogidas, al que recoge.
 SELECT p.repartidor_entrega_id AS repartidor_id, pe.periodo, pe.orden,
        count(*)::int                                         AS para_entregar,
        count(*) FILTER (WHERE p.estado = 'entregado')::int    AS entregados,
@@ -677,12 +723,10 @@ SELECT p.repartidor_entrega_id AS repartidor_id, pe.periodo, pe.orden,
        round(100.0 * count(*) FILTER (WHERE p.estado = 'entregado')
              / nullif(count(*) FILTER (WHERE p.estado IN ('entregado', 'no_entregado')), 0), 1) AS efectividad,
        coalesce(sum(p.cobro) FILTER (WHERE p.estado = 'entregado'), 0) AS cobrado,
-       round(avg(extract(epoch FROM p.cerrado_en - p.en_camino_en) / 60) FILTER (WHERE p.estado = 'entregado')) AS minutos_promedio,
-       (SELECT count(*)::int FROM pedidos q WHERE q.repartidor_recoge_id = p.repartidor_entrega_id
-          AND dia_de(q.creado) >= pe.desde AND q.estado NOT IN ('por_recoger', 'cancelado')) AS recogidos
+       round(avg(extract(epoch FROM p.cerrado_en - p.en_camino_en) / 60) FILTER (WHERE p.estado = 'entregado')) AS minutos_promedio
 FROM periodos pe
 JOIN pedidos p ON dia_de(p.creado) >= pe.desde AND p.repartidor_entrega_id IS NOT NULL
-GROUP BY p.repartidor_entrega_id, pe.periodo, pe.orden, pe.desde;
+GROUP BY p.repartidor_entrega_id, pe.periodo, pe.orden;
 
 -- =====================================================================
 --  13. AUDITORÍA AUTOMÁTICA

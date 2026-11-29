@@ -7,10 +7,11 @@
 BEGIN;
 
 -- Áreas de cobertura con su tarifa de envío (hoy $10.000 en las tres). Quedan con id 1, 2 y 3.
-INSERT INTO areas (nombre, tarifa) VALUES
-  ('Bogotá', 10000),
-  ('Funza',  10000),
-  ('Soacha', 10000);
+-- Contornos aproximados (los mismos del mapa); se afinan en el panel de sistema → Mapa → Áreas
+INSERT INTO areas (nombre, tarifa, contorno) VALUES
+  ('Bogotá', 10000, ST_GeomFromText('MULTIPOLYGON(((-74.03 4.795,-74.065 4.805,-74.1 4.8,-74.118 4.78,-74.13 4.75,-74.15 4.725,-74.18 4.7,-74.195 4.665,-74.205 4.63,-74.2 4.6,-74.19 4.575,-74.175 4.545,-74.15 4.51,-74.12 4.48,-74.09 4.47,-74.065 4.5,-74.06 4.55,-74.045 4.6,-74.035 4.655,-74.02 4.725,-74.03 4.795)))', 4326)),
+  ('Funza',  10000, ST_GeomFromText('MULTIPOLYGON(((-74.13 4.75,-74.15 4.725,-74.18 4.7,-74.195 4.665,-74.25 4.655,-74.262 4.7,-74.245 4.76,-74.195 4.768,-74.16 4.76,-74.13 4.75)))', 4326)),
+  ('Soacha', 10000, ST_GeomFromText('MULTIPOLYGON(((-74.195 4.665,-74.205 4.63,-74.2 4.6,-74.19 4.575,-74.175 4.545,-74.2 4.525,-74.245 4.52,-74.285 4.555,-74.28 4.61,-74.25 4.655,-74.195 4.665)))', 4326));
 
 INSERT INTO ajustes (clave, valor, descripcion) VALUES
   ('pago_entrega',       '5000',                     'Pago al repartidor por pedido entregado (COP)'),
