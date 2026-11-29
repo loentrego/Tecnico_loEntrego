@@ -531,7 +531,7 @@ window.ENTRADAS = (() => {
             },
             {
               id: 'solicitud-contactada', nombre: 'Marcar solicitud contactada', metodo: 'PATCH', ruta: '/api/admin/solicitudes/:id', auth,
-              cuando: 'Al tocar "Ya la contacté".', envia: [['estado', 'texto', true, 'contactada', '']],
+              cuando: 'Al tocar "Ya la contacté".', envia: [['estado', 'texto', true, 'contactada', 'nueva · contactada · por_registrar · aceptada · descartada']],
               recibe: [['ok', 'booleano', true, true, '']], tablas: 'solicitudes_comercio (estado)', errores: [],
             },
           ],

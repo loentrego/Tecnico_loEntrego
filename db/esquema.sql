@@ -50,7 +50,8 @@ CREATE TYPE tipo_comercio AS ENUM ('comercio', 'ecommerce', 'sector_publico');
 CREATE TYPE estado_usuario AS ENUM ('activo', 'pausado', 'retirado');
 
 
-CREATE TYPE estado_solicitud AS ENUM ('nueva', 'contactada', 'convertida', 'descartada');
+-- nueva → contactada (alguien la tomó) → por_registrar (se confirmó; falta que llene el formulario) → aceptada (ya es comercio); o descartada
+CREATE TYPE estado_solicitud AS ENUM ('nueva', 'contactada', 'por_registrar', 'aceptada', 'descartada');
 CREATE TYPE estado_liquidacion AS ENUM ('borrador', 'aprobada', 'pagada', 'anulada');
 CREATE TYPE estado_canal AS ENUM ('operativo', 'intermitente', 'mantenimiento', 'caido');   -- canales de la página de mantenimiento (ajustes → canales)
 CREATE TYPE sitio AS ENUM ('web', 'app', 'admin');   -- los sitios que se pueden poner en mantenimiento
