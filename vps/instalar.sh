@@ -77,12 +77,24 @@ echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] h
 apt-get update -q
 apt-get install -y -q postgresql-16 postgresql-16-postgis-3 gdal-bin
 systemctl enable --now postgresql
-if ! sudo -u postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='$APP_USER'" | grep -q 1; then
+# Rol y base: si ya hay .env se respeta; si falta (primera vez o una corrida que se cortó), se crea o se
+# re-crea la contraseña y se escribe el .env ANTES de seguir, para que nunca se pierda.
+if [ ! -s /srv/loentrego/.env ]; then
   DB_PASS="$(openssl rand -base64 30 | tr -d '/+=')"
-  sudo -u postgres psql -c "CREATE ROLE $APP_USER LOGIN PASSWORD '$DB_PASS'"
-  sudo -u postgres createdb -O "$APP_USER" "$DB_NAME"
+  if sudo -u postgres psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='$APP_USER'" | grep -q 1; then
+    sudo -u postgres psql -c "ALTER ROLE $APP_USER LOGIN PASSWORD '$DB_PASS'"
+  else
+    sudo -u postgres psql -c "CREATE ROLE $APP_USER LOGIN PASSWORD '$DB_PASS'"
+  fi
   echo "DATABASE_URL=postgres://$APP_USER:$DB_PASS@127.0.0.1:5432/$DB_NAME" > /srv/loentrego/.env
   chown "$APP_USER":"$APP_USER" /srv/loentrego/.env && chmod 600 /srv/loentrego/.env
+fi
+if ! sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='$DB_NAME'" | grep -q 1; then
+  sudo -u postgres createdb -O "$APP_USER" "$DB_NAME"
+elif [ "$(sudo -u postgres psql -tAc "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='$DB_NAME'")" != "$APP_USER" ]; then
+  echo "Ya existe una base $DB_NAME que no es de $APP_USER (instalación anterior). Respáldala y renómbrala antes de seguir:"
+  echo "  sudo -u postgres pg_dump -Fc $DB_NAME > /root/$DB_NAME-viejo.dump && sudo -u postgres psql -c 'ALTER DATABASE $DB_NAME RENAME TO ${DB_NAME}_viejo'"
+  exit 1
 fi
 # Las extensiones las crea el superusuario (el esquema las pide con IF NOT EXISTS)
 sudo -u postgres psql -d "$DB_NAME" -c 'CREATE EXTENSION IF NOT EXISTS postgis; CREATE EXTENSION IF NOT EXISTS citext; CREATE EXTENSION IF NOT EXISTS pgcrypto;'
@@ -136,13 +148,14 @@ fi
 chmod 640 /etc/nginx/loentrego-paso.conf
 sed "s/loentrego\.com/$DOMINIO/g" "$DIR/nginx-app.conf" > /etc/nginx/sites-available/loentrego
 install -m 644 "$DIR/nginx-comun.conf" /etc/nginx/snippets/loentrego-comun.conf
+install -m 644 "$DIR/nginx-seguridad.conf" /etc/nginx/snippets/loentrego-seguridad.conf
 install -m 644 "$DIR/nginx-api.conf" /etc/nginx/snippets/loentrego-api.conf
 ln -sf /etc/nginx/sites-available/loentrego /etc/nginx/sites-enabled/loentrego
 rm -f /etc/nginx/sites-enabled/default
 nginx -t && systemctl reload nginx
 certbot --nginx -d "$DOMINIO" -d "www.$DOMINIO" -d "app.$DOMINIO" -d "admin.$DOMINIO" \
-  -m "$CORREO" --agree-tos --redirect --non-interactive || \
-  echo "Certbot falló: revisa en Namecheap (Advanced DNS) que @, www, app y admin apunten a este VPS y vuelve a correr el script."
+  -m "$CORREO" --agree-tos --redirect --non-interactive --expand || \
+  echo "Certbot falló: mira el mensaje de arriba. Lo más común: el DNS (en Namecheap, @, www, app y admin deben apuntar a este VPS) o un límite de Let's Encrypt."
 
 paso "Respaldos: rclone + copia diaria de la base a las 3:15 a. m."
 apt-get install -y -q rclone
