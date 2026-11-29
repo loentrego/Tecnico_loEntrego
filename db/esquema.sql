@@ -73,7 +73,6 @@ CREATE TABLE usuarios (
   -- Lo que pone el sistema
   rol             rol_usuario NOT NULL,
   estado          estado_usuario NOT NULL DEFAULT 'activo',    -- el único estado: comercios y repartidores no tienen otro
-  ultimo_ingreso  timestamptz,
   creado          timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX usuarios_nombre_idx ON usuarios (lower(nombre));
