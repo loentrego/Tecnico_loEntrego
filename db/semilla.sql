@@ -1,8 +1,6 @@
 -- =====================================================================
 --  LoEntrego · Datos iniciales: catálogos y el usuario técnico (sin datos de ejemplo)
---  Correr después de esquema.sql:  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/semilla.sql
---  Las zonas (polígonos) se cargan con el SQL que genera el panel
---  (window.LEMapa.sql()) o con ogr2ogr: ver frontend_admin/docs/zonas-geojson-postgis.md
+--  Correr después de esquema.sql y territorios.sql:  psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f db/semilla.sql
 -- =====================================================================
 BEGIN;
 
@@ -27,7 +25,7 @@ INSERT INTO logisticas (nombre) VALUES ('LoEntrego');
 
 -- Única cuenta al arrancar: el usuario técnico (admin de LoEntrego, puede liquidar y entra al panel de
 -- sistema). Su clave NO está escrita aquí: solo su hash bcrypt. Es la misma clave del acceso del equipo
--- en la página de mantenimiento. Todo lo demás (comercios, repartidores, zonas, pedidos) se crea desde el sistema.
+-- en la página de mantenimiento. Todo lo demás (comercios, repartidores, pedidos) se crea desde el sistema.
 INSERT INTO usuarios (rol, usuario, clave_hash, nombre, celular, correo, logistica_id, puede_liquidar, acceso_sistema) VALUES
   ('admin', 'tecnico', '$2a$12$WkW6b9kSLQ4XgjR0AHbm/.u/kUSQGzenwoI/0Bz3tHH5/K8j9ICHW', 'Equipo técnico', '3000000003', 'tecnico@loentrego.com', 1, true, true);
 

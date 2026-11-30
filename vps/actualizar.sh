@@ -5,7 +5,7 @@
 #  Es seguro correrlo las veces que quieras. No toca los archivos .on de mantenimiento.
 #
 #    sudo bash actualizar.sh                 → actualiza todo
-#    sudo bash actualizar.sh --base-nueva    → además vuelve a crear la base desde db/esquema.sql y db/semilla.sql
+#    sudo bash actualizar.sh --base-nueva    → además vuelve a crear la base desde db/esquema.sql, territorios.sql y semilla.sql
 #                                              (solo se deja si la base no tiene más usuarios que "tecnico";
 #                                               antes guarda una copia en /srv/loentrego/respaldos/)
 # =====================================================================
@@ -78,9 +78,26 @@ if [ "${1:-}" = "--base-nueva" ]; then
   sudo -u postgres createdb -O "$APP_USER" "$DB_NAME"
   sudo -u postgres psql -q -d "$DB_NAME" -c 'CREATE EXTENSION IF NOT EXISTS postgis; CREATE EXTENSION IF NOT EXISTS citext; CREATE EXTENSION IF NOT EXISTS pgcrypto;'
   psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -f "$R/tecnico/db/esquema.sql"
+  psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -f "$R/tecnico/db/territorios.sql"
   psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -f "$R/tecnico/db/semilla.sql"
   echo "  Base creada de nuevo. Usuarios: $(psqlp "SELECT string_agg(usuario, ', ') FROM usuarios")"
 fi
+# Migraciones: cambios de la base que no la borran (db/migraciones/NNN_nombre.sql). Se aplican en orden las que
+# falten según esquema_version; antes de cada una se guarda una copia de la base en /srv/loentrego/respaldos/.
+version=$(psqlp "SELECT CASE WHEN to_regclass('public.esquema_version') IS NULL THEN 1 ELSE (SELECT coalesce(max(version), 1) FROM esquema_version) END" 2>/dev/null || echo 1)
+for m in "$R"/tecnico/db/migraciones/[0-9][0-9][0-9]_*.sql; do
+  [ -e "$m" ] || continue
+  n=$((10#$(basename "$m" | cut -c1-3)))
+  [ "$n" -gt "$version" ] || continue
+  copia="$R/respaldos/antes-de-migracion-$n-$(date +%Y%m%d-%H%M).dump"
+  sudo -u postgres pg_dump -Fc "$DB_NAME" > "$copia" && chown "$APP_USER":"$APP_USER" "$copia"
+  echo "  Aplicando migración $(basename "$m") (copia previa: $copia)"
+  systemctl stop loentrego-api 2>/dev/null || true
+  ( cd "$(dirname "$m")" && psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -f "$(basename "$m")" ) \
+    || { aviso "La migración $(basename "$m") falló: la base quedó como estaba en la parte que no terminó. Copia previa: $copia"; exit 1; }
+  version=$n
+done
+
 # ¿La base tiene la versión del esquema que usa la API?
 falta=""
 for obj in v_comercios v_repartidores enlaces_registro liquidaciones_repartidor; do

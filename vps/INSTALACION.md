@@ -33,8 +33,9 @@ DOMINIO=loentrego.com CORREO=contacto@loentrego.com PASO_TECNICO='LA_CLAVE_TECNI
 ## Base de datos
 ```bash
 source /srv/loentrego/.env
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f /root/tecnico/db/esquema.sql
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f /root/tecnico/db/semilla.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f /srv/loentrego/tecnico/db/esquema.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f /srv/loentrego/tecnico/db/territorios.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f /srv/loentrego/tecnico/db/semilla.sql
 psql "$DATABASE_URL" -c "SELECT usuario, rol FROM usuarios"     # solo: tecnico | admin
 ```
 
@@ -51,6 +52,7 @@ nginx -t && systemctl reload nginx
 Para actualizar después: `cd /srv/loentrego/www/<sitio> && git pull`.
 
 ## Actualizar (cada vez que haya cambios en GitHub)
+También aplica solas las migraciones de la base que falten (`db/migraciones/`), con una copia previa en `/srv/loentrego/respaldos/`.
 Un solo comando trae todos los repos, instala la API, agrega `/registro/` a Nginx y arranca todo:
 ```bash
 sudo bash /srv/loentrego/tecnico/vps/actualizar.sh
