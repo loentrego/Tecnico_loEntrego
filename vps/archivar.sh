@@ -12,6 +12,7 @@
 #  Uso: bash archivar.sh  (lo corre cron el día 1 a las 3:40 a. m.)
 # =====================================================================
 set -euo pipefail
+umask 077   # el historial tiene datos personales: solo lo lee su dueño
 source /srv/loentrego/.env
 export TZ=America/Bogota
 

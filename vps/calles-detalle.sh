@@ -18,12 +18,28 @@ echo "Bajando las calles de OpenStreetMap (puede tardar)…"
 CONSULTA='[out:json][timeout:240];
 way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|motorway_link|trunk_link|primary_link|secondary_link)$"](4.465,-74.288,4.808,-74.016);
 out geom;'
+# Overpass rechaza (406) los pedidos que llegan con la identificación genérica de curl: se manda una propia.
+# Los servidores públicos a veces están saturados (502/504) o no contestan: se prueban varios y se reintenta
+# hasta 4 rondas, esperando 2 minutos entre una y otra. Se muestra el motivo de cada fallo.
+AGENTE="LoEntrego-mapa/1.0 (descarga ocasional de calles para un mapa interno)"
+SERVIDORES="https://overpass-api.de/api/interpreter https://maps.mail.ru/osm/tools/overpass/api/interpreter https://overpass.kumi.systems/api/interpreter https://overpass.private.coffee/api/interpreter"
 ok=""
-for servidor in https://overpass-api.de/api/interpreter https://overpass.kumi.systems/api/interpreter https://overpass.private.coffee/api/interpreter; do
-  if curl -sf -m 300 --data-urlencode "data=$CONSULTA" -o "$TMP/osm.json" "$servidor"; then ok=1; break; fi
-  echo "  $servidor no respondió, pruebo otro…"
+for ronda in 1 2 3 4; do
+  for servidor in $SERVIDORES; do
+    codigo=$(curl -s -m 300 -A "$AGENTE" -H "Accept: application/json" --data-urlencode "data=$CONSULTA" \
+             -o "$TMP/osm.json" -w '%{http_code}' "$servidor" || echo "sin respuesta")
+    if [ "$codigo" = "200" ] && python3 -c "import json,sys; json.load(open(sys.argv[1]))['elements']" "$TMP/osm.json" 2>/dev/null; then ok=1; break 2; fi
+    case "$codigo" in
+      429|502|503|504) motivo="saturado ($codigo)";;
+      000|"sin respuesta") motivo="no contestó";;
+      200) motivo="respuesta incompleta";;
+      *) motivo="error $codigo";;
+    esac
+    echo "  Ronda $ronda · $servidor: $motivo"
+  done
+  [ "$ronda" -lt 4 ] && { echo "  Espero 2 minutos y vuelvo a intentar…"; sleep 120; }
 done
-[ -n "$ok" ] || { echo "No se pudo bajar de ningún servidor de Overpass. Intenta más tarde."; exit 1; }
+[ -n "$ok" ] || { echo "No se pudo bajar de ningún servidor de Overpass después de 4 intentos. Prueba más tarde (de noche suelen estar más libres)."; exit 1; }
 
 python3 - "$TMP/osm.json" "$TMP/calles.txt" <<'PY'
 import json, sys

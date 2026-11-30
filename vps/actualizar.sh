@@ -64,6 +64,9 @@ ln -sfn "$R/backend/api" "$R/api"
 # La API prende/apaga el mantenimiento desde el panel de sistema: necesita escribir en esa carpeta
 usermod -aG despliegue "$APP_USER"
 mkdir -p "$R/respaldos" "$R/logs" && chown "$APP_USER":"$APP_USER" "$R/respaldos" "$R/logs"
+# Respaldos y archivo tienen datos personales y hashes de claves: solo los lee el usuario de la app (y root)
+chmod 700 "$R/respaldos"; find "$R/respaldos" -type f -exec chmod 600 {} +
+[ -d "$R/archivo" ] && { chmod 700 "$R/archivo"; find "$R/archivo" -type f -exec chmod 600 {} +; }
 
 paso "Base de datos"
 set -a; . "$R/.env"; set +a
@@ -72,7 +75,7 @@ if [ "${1:-}" = "--base-nueva" ]; then
   otros=$(psqlp "SELECT count(*) FROM usuarios WHERE usuario <> 'tecnico'" 2>/dev/null || echo 0)
   if [ "$otros" != "0" ]; then echo "La base ya tiene $otros usuario(s) además de tecnico: no la borro. Nada cambió en la base."; exit 1; fi
   copia="$R/respaldos/antes-de-base-nueva-$(date +%Y%m%d-%H%M).dump"
-  sudo -u postgres pg_dump -Fc "$DB_NAME" > "$copia" 2>/dev/null && echo "  Copia de la base anterior: $copia" || true
+  ( umask 077; sudo -u postgres pg_dump -Fc "$DB_NAME" > "$copia" ) 2>/dev/null && echo "  Copia de la base anterior: $copia" || true
   systemctl stop loentrego-api 2>/dev/null || true
   sudo -u postgres dropdb --if-exists "$DB_NAME"
   sudo -u postgres createdb -O "$APP_USER" "$DB_NAME"
@@ -90,7 +93,7 @@ for m in "$R"/tecnico/db/migraciones/[0-9][0-9][0-9]_*.sql; do
   n=$((10#$(basename "$m" | cut -c1-3)))
   [ "$n" -gt "$version" ] || continue
   copia="$R/respaldos/antes-de-migracion-$n-$(date +%Y%m%d-%H%M).dump"
-  sudo -u postgres pg_dump -Fc "$DB_NAME" > "$copia" && chown "$APP_USER":"$APP_USER" "$copia"
+  ( umask 077; sudo -u postgres pg_dump -Fc "$DB_NAME" > "$copia" ) && chown "$APP_USER":"$APP_USER" "$copia"
   echo "  Aplicando migración $(basename "$m") (copia previa: $copia)"
   systemctl stop loentrego-api 2>/dev/null || true
   ( cd "$(dirname "$m")" && psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -f "$(basename "$m")" ) \
@@ -111,6 +114,10 @@ if [ -n "$falta" ]; then
   exit 1
 fi
 echo "  Esquema al día. Usuarios: $(psqlp "SELECT string_agg(usuario || ' (' || rol || ')', ', ') FROM usuarios")"
+
+paso "Respaldo diario y archivo mensual (las versiones del repo)"
+install -m 750 -o "$APP_USER" -g "$APP_USER" "$R/tecnico/vps/respaldo.sh" "$R/respaldo.sh"
+install -m 750 -o "$APP_USER" -g "$APP_USER" "$R/tecnico/vps/archivar.sh" "$R/archivar.sh"
 
 paso "Nginx"
 DIR="$R/tecnico/vps"
