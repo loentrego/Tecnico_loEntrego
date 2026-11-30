@@ -284,7 +284,7 @@ window.ENTRADAS = (() => {
           llamadas: [
             {
               id: 'crear-pedido', nombre: 'Crear pedido', metodo: 'POST', ruta: '/api/pedidos', auth,
-              cuando: 'Al tocar "Crear pedido". La API ubica la dirección (sin guardar coordenadas) y con zona_para_punto obtiene el repartidor y la tarifa; la base pone el número de guía. Se entrega al día siguiente. El formulario no muestra número: aparece cuando el pedido queda registrado.',
+              cuando: 'Al tocar "Crear pedido". La API ubica la dirección (sin guardar coordenadas): area_para_punto da la tarifa y territorio_para_punto la localidad y UPZ del destino. Entra sin repartidores: el admin los asigna en el despacho del día. La base pone el número de guía. Se entrega al día siguiente. El formulario no muestra número: aparece cuando el pedido queda registrado.',
               envia: [
                 ['zona', 'texto', true, 'bogota', 'bogota · funza · soacha: ayuda a ubicar la dirección (no se guarda; el área sale de la zona)'],
                 ['direccion', 'texto', true, 'Calle 72 #10-34', ''],
@@ -599,7 +599,7 @@ window.ENTRADAS = (() => {
           ],
         },
         {
-          id: 'adm-mapa', nombre: 'Mapa · Localidades, Calor y Zonas de reparto', archivo: 'Pages/paneladmin.html · Scripts/mapa-zonas.js',
+          id: 'adm-mapa', nombre: 'Mapa de despacho · Recogida / Entrega, Localidades o UPZ, Calor y reparto', archivo: 'Pages/paneladmin.html · Scripts/mapa-zonas.js',
           controles: [
             ['botón (capa)', 'Localidades', '—', 'Muestra u oculta', 'localidades'],
             ['botón (capa)', 'Calor', 'periodo', 'Pedidos por localidad', 'demanda'],

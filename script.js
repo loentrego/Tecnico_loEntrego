@@ -12,11 +12,11 @@
   // ---------- Áreas: cómo se agrupan las tablas ----------
   const AREAS = [
     { id: 'acceso', nombre: 'Acceso', color: '#3422A8', tablas: ['logisticas', 'usuarios', 'comercios', 'repartidores', 'sesiones', 'intentos_ingreso'], txt: 'Quién entra y con qué rol: la cuenta (usuarios) y los datos propios del comercio o del repartidor. Sus métricas se calculan de los pedidos.' },
-    { id: 'territorio', nombre: 'Territorio', color: '#2160C4', tablas: ['areas', 'zonas'], txt: 'Áreas de cobertura con su tarifa, y las zonas de reparto de cada repartidor. No se guardan coordenadas: el pedido guarda su zona.' },
+    { id: 'territorio', nombre: 'Territorio', color: '#2160C4', tablas: ['areas', 'territorios'], txt: 'Áreas de cobertura con su tarifa, y el catálogo de localidades y UPZ (con comunas de Soacha y sectores de Funza). No se guardan coordenadas: el comercio y el pedido guardan su localidad y su UPZ.' },
     { id: 'pedidos', nombre: 'Pedidos', color: '#B5DB2E', tablas: ['pedidos', 'pedido_eventos', 'evidencias'], txt: 'El centro: cada pedido, lo que se salió de lo normal (eventos) y la foto de la entrega.' },
     { id: 'dinero', nombre: 'Dinero', color: '#FF8A1F', tablas: ['liquidaciones_comercio', 'liquidaciones_repartidor'], txt: 'Cada día una liquidación por comercio y por repartidor de la jornada (2:00 a. m. a 2:00 a. m.), hecha por un admin con permiso. Al repartidor se le paga a diario; al comercio, por semana.' },
     { id: 'captacion', nombre: 'Captación', color: '#C3B9FF', tablas: ['solicitudes_comercio'], txt: 'Lo que llega del formulario Únete de la web (el único formulario de la web). Los repartidores no se postulan: se habla con ellos y se les envía el enlace.' },
-    { id: 'sistema', nombre: 'Sistema', color: '#5D5889', tablas: ['enlaces_registro', 'auditoria', 'mantenimientos', 'ajustes'], txt: 'Registros del sistema: enlaces de registro pendientes, auditoría (todo cambio, incluidos los de repartidor de un pedido), mantenimientos y ajustes (con los canales de la página de mantenimiento).' },
+    { id: 'sistema', nombre: 'Sistema', color: '#5D5889', tablas: ['enlaces_registro', 'auditoria', 'mantenimientos', 'ajustes', 'esquema_version'], txt: 'Registros del sistema: enlaces de registro pendientes, auditoría (todo cambio, incluidos los de repartidor de un pedido), mantenimientos y ajustes (con los canales de la página de mantenimiento).' },
   ];
   const areaDe = {};
   AREAS.forEach((a) => a.tablas.forEach((t) => (areaDe[t] = a)));
@@ -28,10 +28,11 @@
     sesiones: 'Una por dispositivo, con el hash del token de refresco. Todas se cierran a las 2:00 a. m. hora de Colombia (sale de creado, con cierre_sesion); revocado_en es si alguien la cerró antes.',
     intentos_ingreso: 'Cada intento de entrar, exitoso o no (para frenar fuerza bruta). Es el único registro de ingresos. Se descarga y se borra cada mes.',
     areas: 'Cada lugar donde opera LoEntrego, con su tarifa de envío y su contorno. Solo se entrega dentro de las áreas activas: fuera de ellas se le avisa al cliente que está fuera de la zona de cobertura.',
-    zonas: 'Las zonas que se dibujan en el panel, cada una con un solo repartidor. Activa la cambia solo la cuenta de sistema; una zona inactiva no recibe pedidos. El contorno es un polígono PostGIS en una sola columna (se envía y se recibe como GeoJSON). Se borran sin más: el historial queda en auditoria.',
-    comercios: 'Comercios, ecommerce y entidades públicas que envían con LoEntrego: su punto de recogida y la zona donde cae (así se sabe qué repartidor recoge). Cada uno tiene un admin asignado, y de ese admin sale su logística.',
+    territorios: 'Catálogo (no se edita en el panel): las 19 localidades y 112 UPZ de Bogotá, las comunas de Soacha y los sectores de Funza, con su contorno. Al ubicar una dirección, PostGIS dice en qué localidad y UPZ cae; eso se guarda, nunca el punto. Con eso se reparte el día (Mapa → Recogida / Entrega) y se pinta el calor.',
+    esquema_version: 'Qué versión del esquema tiene la base. actualizar.sh aplica las migraciones de db/migraciones/ que falten.',
+    comercios: 'Comercios, ecommerce y entidades públicas que envían con LoEntrego: su punto de recogida, su área (tarifa de origen) y la localidad y UPZ donde está (para repartir las recogidas). Cada uno tiene un admin asignado, y de ese admin sale su logística.',
     repartidores: 'Datos del repartidor: cédula de ciudadanía (solo el número, no se valida por sistema), prefijo de sus guías y su contador, estado y contacto de emergencia. Empieza el día que se registra (usuarios.creado): el admin ya habló con él antes de enviarle el enlace.',
-    pedidos: 'Cada envío: destinatario (celular con WhatsApp), dirección, cobro contraentrega, tarifa, estado y siempre dos repartidores: el que recoge (zona del comercio) y el que entrega (zona del destinatario); pueden ser el mismo. Marca si ya se liquidó al comercio, a quien recogió y a quien entregó.',
+    pedidos: 'Cada envío: destinatario (celular con WhatsApp), dirección, localidad y UPZ del destino, cobro contraentrega, tarifa y estado. Entra sin repartidores: cada día el admin reparte quién recoge y quién entrega (pueden ser el mismo). Marca si ya se liquidó al comercio, a quien recogió y a quien entregó.',
     pedido_eventos: 'Todo lo que se sale del proceso normal de un pedido, lo reporte el comercio, el repartidor o el admin: quién avisó, el motivo, su nota y cuándo. Cada intento de entrega fallido es un evento. El estado no va aquí: está en pedidos, y sus cambios (quién y cuándo) en auditoria.',
     evidencias: 'Foto de la entrega (o de la fachada si no se pudo entregar); no hay firmas ni tipos. Solo guarda dónde está la foto (llave): tamaño y formato los sabe el almacenamiento, y el backend revisa al subirla que sea JPG, PNG o WebP de máximo 8 MB.',
     liquidaciones_comercio: 'Una por comercio y jornada (de 2:00 a. m. a 2:00 a. m.), de la jornada de hoy, con el botón Liquidar de un admin con permiso: sus pedidos ENTREGADOS en la jornada, cuántos y el monto (cobrado menos envíos). Se pagan por semana (pagada_en). Lo pendiente: v_por_liquidar_comercio.',
@@ -40,7 +41,7 @@
     enlaces_registro: 'Enlaces de un solo uso: los de comercio y repartidor los crea un admin (el comercio queda con ese admin apenas envía el formulario); los de admin, la cuenta de sistema. Vencen en 24 h y guardan el hash del token. Al usarse o anularse se borran.',
     mantenimientos: 'Mantenimientos programados: qué sitios (web, app, admin), desde cuándo, regreso estimado y mensaje.',
     ajustes: 'Una fila por cada cosa que se configura: pagos al repartidor, horario, correos, teléfonos, redes y los canales de la página de mantenimiento (con su estado: operativo, intermitente, mantenimiento o caído).',
-    auditoria: 'Cada cambio (crear, editar, borrar) en usuarios, comercios, repartidores, pedidos, áreas y zonas, escrito solo por triggers: quién, cuándo y, al editar, solo lo que cambió. Se descarga en Markdown y se borra cada mes.',
+    auditoria: 'Cada cambio (crear, editar, borrar) en usuarios, comercios, repartidores, pedidos y áreas, escrito solo por triggers: quién, cuándo y, al editar, solo lo que cambió. Se descarga en Markdown y se borra cada mes.',
   };
 
   // ---------- Portada: cifras ----------
@@ -80,7 +81,7 @@
     intentos_ingreso: ['usuario', 'exitoso'],
     areas: ['nombre', null],
     repartidores: ['documento', 'prefijo'],
-    zonas: ['nombre', null],
+    territorios: ['nombre', null],
     comercios: ['tipo', null],
     pedidos: ['destinatario_nombre', 'tarifa'],
     pedido_eventos: ['motivo', 'ocurrido'],

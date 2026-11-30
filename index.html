@@ -164,7 +164,7 @@ rm /srv/loentrego/mantenimiento/app.on
             <tr><th colspan="4" class="grupo">Datos</th></tr>
             <tr><td><b>PostgreSQL</b></td><td>16</td><td>La base de datos de todo el ecosistema.</td><td><code>postgresql postgresql-contrib</code></td></tr>
             <tr><td><b>PostGIS</b></td><td>3.4</td><td>Zonas de reparto y coordenadas de entrega. Asigna el pedido a la zona correcta.</td><td><code>postgresql-16-postgis-3</code></td></tr>
-            <tr><td><b>GDAL (ogr2ogr)</b></td><td>3.8</td><td>Importa zonas desde GeoJSON o shapefile.</td><td><code>gdal-bin</code></td></tr>
+            <tr><td><b>GDAL (ogr2ogr)</b></td><td>3.8</td><td>Importa áreas o territorios desde GeoJSON o shapefile.</td><td><code>gdal-bin</code></td></tr>
             <tr><td><b>Redis</b></td><td>7</td><td>Conteo de intentos de inicio de sesión. Solo en <code>localhost</code>.</td><td><code>redis-server</code></td></tr>
             <tr><th colspan="4" class="grupo">Aplicación</th></tr>
             <tr><td><b>Node.js</b></td><td>22 LTS</td><td>Corre la API.</td><td><code>nodejs</code> (NodeSource)</td></tr>
@@ -235,7 +235,7 @@ curl -I https://app.loentrego.com/api/salud</code></pre>
       <h2 id="t-api">API</h2>
       <p class="lead">Una API REST en <code>https://app.loentrego.com/api</code>, con respuestas en JSON. Cada ruta dice quién la puede usar y qué tablas toca.</p>
       <p>El inicio de sesión ya está conectado en la AppWeb (<code>POST /api/login</code>). Devuelve un token de acceso corto (15 min) y uno de refresco (30 días) que se guarda como hash en <code>sesiones</code>.</p>
-      <div class="filtro"><input type="search" id="api-filtro" placeholder="Filtrar rutas (p. ej. pedidos, admin, zonas)" aria-label="Filtrar rutas de la API"></div>
+      <div class="filtro"><input type="search" id="api-filtro" placeholder="Filtrar rutas (p. ej. pedidos, admin, despacho)" aria-label="Filtrar rutas de la API"></div>
       <div class="tabla-wrap">
         <table class="tabla api" id="api-tabla">
           <thead><tr><th>Método</th><th>Ruta</th><th>Quién</th><th>Qué hace</th><th>Tablas</th></tr></thead>
@@ -276,7 +276,7 @@ curl -I https://app.loentrego.com/api/salud</code></pre>
         <li><b>Fechas</b> en ISO 8601 con zona de Colombia (<code>2026-11-23T09:40:00-05:00</code>).</li>
         <li><b>Errores</b> siempre con la misma forma (<a href="#tipo-Error" class="t-ref">Error</a>); con 422 llega <code>campos</code> para marcar cada campo en rojo.</li>
         <li><b>Real y mockup</b>: en el dominio (<code>loentrego.com</code>, <code>app.</code>, <code>admin.</code>) todo pasa por estas llamadas. En GitHub Pages el mockup usa datos ficticios y los usuarios demo, sin API. En producción, los usuarios demo tienen que quedar apagados.</li>
-        <li><b>Lo que hoy es local</b> (zonas en localStorage, territorio.json, ESTADO de mantenimiento, usuarios demo) pasa a estas llamadas cuando exista el backend, sin cambiar las pantallas.</li>
+        <li><b>Lo que hoy es local</b> (territorio.json, ESTADO de mantenimiento, usuarios demo) pasa a estas llamadas cuando exista el backend, sin cambiar las pantallas.</li>
       </ul>
 
       <h3 class="h3">Estructuras compartidas</h3>
@@ -316,9 +316,9 @@ curl -I https://app.loentrego.com/api/salud</code></pre>
           <thead><tr><th>Vista</th><th>Qué entrega</th><th>Dónde se usa</th></tr></thead>
           <tbody>
             <tr><td><code>v_resumen_diario</code></td><td>Pedidos, entregados, no entregados, activos, efectividad, recaudo e ingresos por envío, por día.</td><td>Resumen (Hoy, 1 mes, 6 meses, 1 año, Histórico)</td></tr>
-            <tr><td><code>v_repartidores</code></td><td>Entregas, no entregas, pedidos activos y zonas de cada repartidor.</td><td>Repartidores</td></tr>
+            <tr><td><code>v_repartidores</code></td><td>Entregas, no entregas y pedidos activos de cada repartidor.</td><td>Repartidores</td></tr>
             <tr><td><code>v_comercios</code></td><td>Pedidos, entregados, último pedido y recaudo de cada comercio.</td><td>Comercios</td></tr>
-                        <tr><td><code>v_carga_repartidores</code></td><td>Cada repartidor con sus zonas, pedidos al día (promedio de 30 días) y su carga frente a la capacidad de sus zonas.</td><td>Mapa → Zonas de reparto · Repartidores</td></tr>
+                        <tr><td><code>v_carga_repartidores</code></td><td>Cada repartidor con sus pedidos de hoy, el promedio de 30 días y su carga frente al promedio de todos.</td><td>Mapa → Zonas de reparto · Repartidores</td></tr>
             <tr><td><code>v_metricas_comercio</code></td><td>Por comercio y periodo: pedidos, entregados, no entregados, cancelados, efectividad, recaudo, tarifas y minutos promedio de entrega.</td><td>Comercios y AppWeb del comercio (Hoy, Semana, Mes, 6 meses, Año, Histórico)</td></tr>
             <tr><td><code>v_metricas_repartidor</code></td><td>Por repartidor y periodo: asignados, entregados, efectividad, efectivo cobrado y minutos promedio de entrega.</td><td>Repartidores y AppWeb del repartidor (mismos periodos)</td></tr>
           </tbody>
@@ -354,7 +354,7 @@ curl -I https://app.loentrego.com/api/salud</code></pre>
         <div class="n-box n-c" style="grid-area: com"><b>comercios</b><small>punto de recogida</small></div>
         <div class="n-box n-c" style="grid-area: usu"><b>usuarios</b><small>sesiones · rol admin / comercio / repartidor</small></div>
         <div class="n-box n-c" style="grid-area: rep"><b>repartidores</b><small>cédula · prefijo de guías</small></div>
-        <div class="n-box n-t" style="grid-area: ter"><b>territorio</b><small>areas · zonas</small></div>
+        <div class="n-box n-t" style="grid-area: ter"><b>territorio</b><small>areas · territorios</small></div>
         <div class="n-box n-p" style="grid-area: ped"><b>pedidos</b><small>el centro de todo</small></div>
         <div class="n-box n-d" style="grid-area: din"><b>dinero</b><small>liquidaciones_comercio · liquidaciones_repartidor</small></div>
         <div class="n-box n-h" style="grid-area: his"><b>lo que pasa</b><small>pedido_eventos · asignaciones · evidencias</small></div>
@@ -384,7 +384,7 @@ curl -I https://app.loentrego.com/api/salud</code></pre>
         <article class="rule-card"><h4>Acceso al servidor</h4><p>SSH solo con llave, sin root ni clave. Firewall con 22, 80 y 443. Postgres y Redis no se exponen. fail2ban bloquea intentos repetidos.</p></article>
         <article class="rule-card"><h4>Inicio de sesión</h4><p>Nginx limita a 10 intentos por minuto por IP en <code>/api/login</code>, y la base registra cada intento en <code>intentos_ingreso</code>.</p></article>
         <article class="rule-card"><h4>Datos personales</h4><p>Nombres, celulares y direcciones de clientes finales son datos personales (Ley 1581 de 2012). Solo se usan para la entrega, y el panel no rastrea la ubicación de los repartidores.</p></article>
-        <article class="rule-card"><h4>Auditoría</h4><p>Cambios sensibles (zonas, tarifas, liquidaciones, usuarios) quedan en <code>auditoria</code> con el antes, el después, quién y desde qué IP.</p></article>
+        <article class="rule-card"><h4>Auditoría</h4><p>Cambios sensibles (áreas, tarifas, asignaciones, liquidaciones, usuarios) quedan en <code>auditoria</code> con el antes, el después, quién y desde qué IP.</p></article>
       </div>
     </section>
 
@@ -413,8 +413,8 @@ curl -I https://app.loentrego.com/api/salud</code></pre>
   <span>© 2026 LoEntrego · Documentación técnica · Uso interno</span>
 </footer>
 
-<script src="datos/esquema.js?v=55"></script>
-<script src="datos/entradas.js?v=49"></script>
-<script src="script.js?v=50"></script>
+<script src="datos/esquema.js?v=56"></script>
+<script src="datos/entradas.js?v=50"></script>
+<script src="script.js?v=51"></script>
 </body>
 </html>
