@@ -36,10 +36,12 @@ SET TIME ZONE 'America/Bogota';
 CREATE TYPE rol_usuario AS ENUM ('admin', 'comercio', 'repartidor', 'sistema');   -- sistema: panel técnico del servidor
 
 -- Ciclo de vida del pedido
--- por_recoger → en_camino → entregado | no_entregado (se devuelve) | cancelado; o por_recoger → cancelado.
+-- Cadena de custodia: por_recoger → recogido (comercio) → en_bodega → en_reparto → entregado.
+-- Novedad: en_reparto → devolucion (suma un reintento) → en_bodega (vuelve a la bolsa) o → entregado (apareció el cliente).
+-- Finales: entregado, no_entregado (devuelto al comercio, desde bodega) y cancelado.
 -- Borrar no es cancelar: un pedido solo se borra (desaparece) mientras no se ha recogido; después, si pasa
 -- algo, se cancela y queda el registro.
-CREATE TYPE estado_pedido AS ENUM ('por_recoger', 'en_camino', 'entregado', 'no_entregado', 'cancelado');
+CREATE TYPE estado_pedido AS ENUM ('por_recoger', 'recogido', 'en_bodega', 'en_reparto', 'devolucion', 'entregado', 'no_entregado', 'cancelado');
 
 -- Lo que se sale del proceso normal (pedido_eventos); lo puede reportar el comercio, el repartidor o el admin
 CREATE TYPE motivo_evento AS ENUM ('no_contesta', 'ausente', 'direccion_errada', 'rechazado', 'reprogramado', 'no_se_pudo_recoger', 'otro');   -- 'otro' exige nota
@@ -137,7 +139,7 @@ BEGIN
   END IF;
   IF NEW.rol = 'repartidor' AND NEW.estado <> 'activo' THEN
     SELECT count(*) INTO n FROM pedidos
-     WHERE estado IN ('por_recoger', 'en_camino') AND NEW.id IN (repartidor_recoge_id, repartidor_entrega_id);
+     WHERE estado NOT IN ('entregado', 'no_entregado', 'cancelado') AND NEW.id IN (repartidor_recoge_id, repartidor_entrega_id);
     IF n > 0 THEN
       RAISE EXCEPTION 'El repartidor % tiene % pedido(s) abiertos asignados: páselos a otro repartidor antes', NEW.usuario, n;
     END IF;
@@ -213,7 +215,8 @@ CREATE TABLE repartidores (
   contacto_emergencia_celular  text NOT NULL CHECK (contacto_emergencia_celular ~ '^3[0-9]{9}$'),
   -- Lo que pone el sistema
   prefijo                      char(3) UNIQUE CHECK (prefijo ~ '^[A-Z]{3}$' AND prefijo <> 'LOE'), -- código de sus guías: CRE-0000001 (lo asigna el backend al activarlo)
-  contador_pedidos             int NOT NULL DEFAULT 0 CHECK (contador_pedidos BETWEEN 0 AND 9999999) -- último número usado en sus guías
+  contador_pedidos             int NOT NULL DEFAULT 0 CHECK (contador_pedidos BETWEEN 0 AND 9999999), -- (ya no se usa: la guía es una sola numeración)
+  carnet_secreto               bytea NOT NULL DEFAULT gen_random_bytes(20) -- para el código que cambia cada 30 s en su app (nunca sale del servidor salvo a su dueño)
 );   -- nombre, celular, correo y fechas: en usuarios
 CREATE TRIGGER t_repartidores_rol BEFORE INSERT OR UPDATE ON repartidores FOR EACH ROW EXECUTE FUNCTION rol_validar('usuario_id', 'repartidor');
 
@@ -277,7 +280,17 @@ CREATE INDEX comercios_admin_idx ON comercios (admin_id);
 -- =====================================================================
 --  6. PEDIDOS (el corazón)
 -- =====================================================================
-CREATE SEQUENCE pedidos_codigo_seq START 1001;
+-- Guía: 10 dígitos = 9 de consecutivo + 1 de verificación (Luhn): un número mal digitado no abre otro pedido
+CREATE SEQUENCE guia_seq START 100000000 MINVALUE 100000000 MAXVALUE 999999999;
+CREATE FUNCTION guia_digito(base text) RETURNS int LANGUAGE sql IMMUTABLE AS $$
+  -- Luhn: desde la derecha, cada segundo dígito se duplica (si pasa de 9 se le resta 9)
+  SELECT (10 - sum(CASE WHEN i % 2 = 1 THEN CASE WHEN d * 2 > 9 THEN d * 2 - 9 ELSE d * 2 END ELSE d END) % 10) % 10
+  FROM (SELECT substr(reverse(base), i, 1)::int AS d, i FROM generate_series(1, length(base)) i) x
+$$;
+CREATE FUNCTION guia_nueva() RETURNS text LANGUAGE sql VOLATILE AS $$
+  SELECT b || guia_digito(b) FROM (SELECT nextval('guia_seq')::text AS b) s
+$$;
+
 
 -- La persona (comercio) llena el formulario "Nuevo pedido" de la AppWeb. El pedido entra sin repartidores:
 -- cada día el admin reparte las recogidas y las entregas por localidad o UPZ (Mapa → Recogida / Entrega).
@@ -286,7 +299,7 @@ CREATE SEQUENCE pedidos_codigo_seq START 1001;
 CREATE TABLE pedidos (
   -- Llaves
   id                     uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  codigo                 text NOT NULL UNIQUE CHECK (codigo ~ '^[A-Z]{3}-[0-9]{7}$'), -- número de guía: lo arma la base al registrar el pedido (CRE-0000042)
+  codigo                 text NOT NULL UNIQUE, -- número de guía (10 dígitos, el último de verificación): lo arma la base al registrar el pedido
   comercio_id            uuid NOT NULL REFERENCES comercios(id), -- quien lo creó (el comercio es su propia cuenta)
   repartidor_recoge_id   uuid REFERENCES repartidores(usuario_id),   -- lo recoge en el comercio (lo asigna el admin)
   repartidor_entrega_id  uuid REFERENCES repartidores(usuario_id),   -- lo lleva al destinatario (lo asigna el admin; puede ser el mismo)
@@ -302,7 +315,12 @@ CREATE TABLE pedidos (
   tarifa                 numeric(12,2) NOT NULL CHECK (tarifa >= 0), -- envío congelado al crear
   estado                 estado_pedido NOT NULL DEFAULT 'por_recoger', -- solo avanza en orden (lo valida la base); quién y cuándo: auditoria
   creado                 timestamptz NOT NULL DEFAULT now(),     -- se entrega en la jornada siguiente (lo de hoy hasta las 2:00 a. m., mañana)
-  en_camino_en           timestamptz,                            -- cuando salió en camino (lo pone la base; para el tiempo de entrega)
+  en_camino_en           timestamptz,                            -- cuando salió a reparto desde la bodega (lo pone la base; para el tiempo de entrega)
+  recogido_en            timestamptz,                            -- cuando el comercio se lo entregó al repartidor
+  en_bodega_en           timestamptz,                            -- la última vez que entró a la bodega
+  reintentos             int NOT NULL DEFAULT 0 CHECK (reintentos >= 0), -- intentos de entrega fallidos (misma guía)
+  recoge_asignado_en     timestamptz,                            -- cuando el admin le asignó la recogida
+  entrega_asignado_en    timestamptz,                            -- cuando el admin le asignó la entrega
   cerrado_en             timestamptz,                            -- cuando llega a entregado/no_entregado/cancelado
   liquidado_comercio     boolean NOT NULL DEFAULT false,         -- ya se le liquidó al comercio (solo lo marca una liquidación)
   liquidado_recoge       boolean NOT NULL DEFAULT false,         -- ya se le pagó la recogida a quien lo recogió
@@ -310,7 +328,8 @@ CREATE TABLE pedidos (
   CHECK (estado = 'entregado' OR NOT liquidado_comercio),        -- al comercio solo se le liquidan los entregados
   CHECK (estado IN ('entregado', 'no_entregado') OR NOT (liquidado_recoge OR liquidado_entrega)),  -- al repartidor, también los no entregados
   CHECK (estado IN ('por_recoger', 'cancelado') OR repartidor_recoge_id IS NOT NULL),             -- no sale en camino sin quién lo recoja
-  CHECK (estado NOT IN ('entregado', 'no_entregado') OR repartidor_entrega_id IS NOT NULL)         -- no se cierra sin quién lo entregue
+  CONSTRAINT pedidos_codigo_check CHECK (codigo ~ '^[0-9]{10}$' AND guia_digito(left(codigo, 9)) = right(codigo, 1)::int),
+  CONSTRAINT pedidos_entrega_check CHECK (estado NOT IN ('en_reparto', 'devolucion', 'entregado') OR repartidor_entrega_id IS NOT NULL)   -- no sale a reparto sin quién lo entregue
 );
 CREATE INDEX pedidos_comercio_idx   ON pedidos (comercio_id, creado DESC);
 CREATE INDEX pedidos_comercio_dia_idx ON pedidos (comercio_id, dia_de(creado));
@@ -318,7 +337,7 @@ CREATE INDEX pedidos_recoge_idx     ON pedidos (repartidor_recoge_id, estado);
 CREATE INDEX pedidos_entrega_idx    ON pedidos (repartidor_entrega_id, estado);
 CREATE INDEX pedidos_por_liq_com_idx ON pedidos (comercio_id) WHERE NOT liquidado_comercio AND estado = 'entregado';
 CREATE INDEX pedidos_jornada_idx     ON pedidos (jornada_de(cerrado_en)) WHERE estado = 'entregado';
-CREATE INDEX pedidos_activos_idx    ON pedidos (estado) WHERE estado IN ('por_recoger', 'en_camino');
+CREATE INDEX pedidos_activos_idx    ON pedidos (estado) WHERE estado NOT IN ('entregado', 'no_entregado', 'cancelado');
 CREATE INDEX pedidos_upz_idx        ON pedidos (upz_id, creado);
 CREATE INDEX pedidos_localidad_idx  ON pedidos (localidad_id, creado);
 CREATE INDEX pedidos_dia_idx        ON pedidos (dia_de(creado));
@@ -344,8 +363,14 @@ BEGIN
   IF NEW.codigo <> OLD.codigo OR NEW.comercio_id <> OLD.comercio_id OR NEW.creado <> OLD.creado THEN
     RAISE EXCEPTION 'El código, el comercio y la fecha de creación de un pedido no se cambian';
   END IF;
-  IF NEW.estado = OLD.estado AND (NEW.en_camino_en IS DISTINCT FROM OLD.en_camino_en OR NEW.cerrado_en IS DISTINCT FROM OLD.cerrado_en) THEN
-    RAISE EXCEPTION 'Las horas de salida y cierre las pone la base';
+  IF NEW.estado = OLD.estado AND (NEW.en_camino_en IS DISTINCT FROM OLD.en_camino_en OR NEW.cerrado_en IS DISTINCT FROM OLD.cerrado_en
+       OR NEW.recogido_en IS DISTINCT FROM OLD.recogido_en OR NEW.en_bodega_en IS DISTINCT FROM OLD.en_bodega_en
+       OR NEW.reintentos IS DISTINCT FROM OLD.reintentos) THEN
+    RAISE EXCEPTION 'Las horas de cada paso y los reintentos los pone la base';
+  END IF;
+  IF (NEW.recoge_asignado_en IS DISTINCT FROM OLD.recoge_asignado_en AND NEW.repartidor_recoge_id IS NOT DISTINCT FROM OLD.repartidor_recoge_id)
+     OR (NEW.entrega_asignado_en IS DISTINCT FROM OLD.entrega_asignado_en AND NEW.repartidor_entrega_id IS NOT DISTINCT FROM OLD.repartidor_entrega_id) THEN
+    RAISE EXCEPTION 'La hora de asignación la pone la base';
   END IF;
   IF (NEW.liquidado_comercio, NEW.liquidado_recoge, NEW.liquidado_entrega)
      IS DISTINCT FROM (OLD.liquidado_comercio, OLD.liquidado_recoge, OLD.liquidado_entrega) THEN
@@ -420,7 +445,7 @@ END $$;
 -- (lo creado hoy se entrega mañana y no cuenta).
 CREATE FUNCTION pendientes_jornada(p_comercio uuid, p_repartidor uuid, p_jornada date) RETURNS int LANGUAGE sql STABLE AS $$
   SELECT count(*)::int FROM pedidos
-   WHERE (estado = 'en_camino' OR (estado = 'por_recoger' AND jornada_de(creado) < p_jornada))
+   WHERE (estado IN ('recogido', 'en_bodega', 'en_reparto', 'devolucion') OR (estado = 'por_recoger' AND jornada_de(creado) < p_jornada))
      AND (comercio_id = p_comercio OR repartidor_entrega_id = p_repartidor OR repartidor_recoge_id = p_repartidor)
 $$;
 
@@ -683,36 +708,55 @@ CREATE FUNCTION tarifa_envio(p_comercio uuid, lat double precision, lon double p
 $$;
 
 -- Al registrar un pedido: el backend ya trae la tarifa (tarifa_envio). Un comercio pausado o retirado no puede
--- crear pedidos. La base arma el número de guía con el prefijo del que entrega + su contador (CRE-0000042);
--- como el pedido entra sin repartidor, normalmente sale con LOE + secuencia general.
+-- crear pedidos. La base arma el número de guía (guia_nueva: 10 dígitos).
 CREATE FUNCTION pedido_al_crear() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE pre text; num int; est estado_usuario;
+DECLARE est estado_usuario;
 BEGIN
   IF NEW.estado <> 'por_recoger' THEN RAISE EXCEPTION 'Un pedido nuevo empieza en por_recoger'; END IF;
   SELECT estado INTO est FROM usuarios WHERE id = NEW.comercio_id;
   IF est <> 'activo' THEN RAISE EXCEPTION 'El comercio está % y no puede crear pedidos', est; END IF;
-  IF NEW.codigo IS NULL THEN
-    UPDATE repartidores SET contador_pedidos = contador_pedidos + 1
-     WHERE usuario_id = NEW.repartidor_entrega_id AND prefijo IS NOT NULL
-     RETURNING prefijo, contador_pedidos INTO pre, num;   -- dos pedidos a la vez nunca reciben el mismo número
-    IF pre IS NULL THEN pre := 'LOE'; num := nextval('pedidos_codigo_seq'); END IF;
-    NEW.codigo := pre || '-' || lpad(num::text, 7, '0');
-  END IF;
+  IF NEW.codigo IS NULL THEN NEW.codigo := guia_nueva(); END IF;
+  IF NEW.repartidor_recoge_id IS NOT NULL THEN NEW.recoge_asignado_en := now(); END IF;
+  IF NEW.repartidor_entrega_id IS NOT NULL THEN NEW.entrega_asignado_en := now(); END IF;
   RETURN NEW;
 END $$;
 CREATE TRIGGER t_pedidos_crear BEFORE INSERT ON pedidos FOR EACH ROW EXECUTE FUNCTION pedido_al_crear();
 
--- El estado solo avanza en orden y los estados finales no se reabren. Al cerrar se marca cerrado_en.
---   por_recoger → en_camino | cancelado        en_camino → entregado | no_entregado | cancelado
--- Un intento fallido no cambia el estado: se reporta en pedido_eventos y el pedido sigue en camino.
+-- Al asignar (o quitar) un repartidor: queda la hora
+CREATE FUNCTION pedido_asignar() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.repartidor_recoge_id IS DISTINCT FROM OLD.repartidor_recoge_id THEN
+    NEW.recoge_asignado_en := CASE WHEN NEW.repartidor_recoge_id IS NULL THEN NULL ELSE now() END;
+  END IF;
+  IF NEW.repartidor_entrega_id IS DISTINCT FROM OLD.repartidor_entrega_id THEN
+    NEW.entrega_asignado_en := CASE WHEN NEW.repartidor_entrega_id IS NULL THEN NULL ELSE now() END;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER t_pedidos_asignar BEFORE UPDATE OF repartidor_recoge_id, repartidor_entrega_id ON pedidos FOR EACH ROW EXECUTE FUNCTION pedido_asignar();
+
+-- El estado solo avanza por la cadena de custodia y los finales no se reabren. Cada paso deja su hora.
+-- Una novedad en reparto pasa a devolucion (suma un reintento); al volver a bodega queda sin repartidor de entrega.
 CREATE FUNCTION pedido_cambio_estado() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.estado IS NOT DISTINCT FROM OLD.estado THEN RETURN NEW; END IF;
-  IF NOT ((OLD.estado = 'por_recoger' AND NEW.estado IN ('en_camino', 'cancelado'))
-       OR (OLD.estado = 'en_camino'   AND NEW.estado IN ('entregado', 'no_entregado', 'cancelado'))) THEN
+  IF NOT ((OLD.estado = 'por_recoger' AND NEW.estado IN ('recogido', 'cancelado'))
+       OR (OLD.estado = 'recogido'    AND NEW.estado IN ('en_bodega', 'cancelado'))
+       OR (OLD.estado = 'en_bodega'   AND NEW.estado IN ('en_reparto', 'no_entregado', 'cancelado'))
+       OR (OLD.estado = 'en_reparto'  AND NEW.estado IN ('entregado', 'devolucion'))
+       OR (OLD.estado = 'devolucion'  AND NEW.estado IN ('entregado', 'en_bodega'))) THEN
     RAISE EXCEPTION 'Paso no válido en %: % → %', OLD.codigo, OLD.estado, NEW.estado;
   END IF;
-  IF NEW.estado = 'en_camino' THEN NEW.en_camino_en := now(); END IF;
+  IF NEW.estado = 'recogido' THEN NEW.recogido_en := now(); END IF;
+  IF NEW.estado = 'en_bodega' THEN
+    NEW.en_bodega_en := now();
+    IF OLD.estado = 'devolucion' THEN   -- vuelve a la bolsa: el admin lo enruta de nuevo
+      NEW.repartidor_entrega_id := NULL; NEW.entrega_asignado_en := NULL;
+    END IF;
+  END IF;
+  IF NEW.estado = 'en_reparto' THEN NEW.en_camino_en := now(); END IF;
+  IF NEW.estado = 'devolucion' THEN NEW.reintentos := OLD.reintentos + 1; END IF;
+  IF OLD.estado = 'devolucion' AND NEW.estado = 'entregado' THEN NEW.reintentos := greatest(OLD.reintentos - 1, 0); END IF;
   IF NEW.estado IN ('entregado', 'no_entregado', 'cancelado') THEN NEW.cerrado_en := now(); END IF;
   RETURN NEW;
 END $$;
@@ -728,7 +772,7 @@ SELECT dia_de(creado) AS dia,
        count(*)                                         AS pedidos,
        count(*) FILTER (WHERE estado = 'entregado')     AS entregados,
        count(*) FILTER (WHERE estado = 'no_entregado')  AS no_entregados,
-       count(*) FILTER (WHERE estado IN ('por_recoger', 'en_camino')) AS activos,
+       count(*) FILTER (WHERE estado NOT IN ('entregado', 'no_entregado', 'cancelado')) AS activos,
        round(100.0 * count(*) FILTER (WHERE estado = 'entregado') / nullif(count(*) FILTER (WHERE estado IN ('entregado', 'no_entregado')), 0), 1) AS efectividad,
        sum(cobro) FILTER (WHERE estado = 'entregado')   AS recaudo,
        sum(tarifa) FILTER (WHERE estado = 'entregado')  AS ingresos_envio
@@ -740,7 +784,7 @@ CREATE VIEW v_repartidores AS
 SELECT r.usuario_id AS repartidor_id, u.nombre, u.estado,
        count(p.id) FILTER (WHERE p.estado = 'entregado' AND p.repartidor_entrega_id = r.usuario_id)    AS entregas,
        count(p.id) FILTER (WHERE p.estado = 'no_entregado' AND p.repartidor_entrega_id = r.usuario_id) AS no_entregas,
-       count(p.id) FILTER (WHERE p.estado IN ('por_recoger', 'en_camino'))                 AS activos
+       count(p.id) FILTER (WHERE p.estado NOT IN ('entregado', 'no_entregado', 'cancelado'))         AS activos
 FROM repartidores r
 JOIN usuarios u ON u.id = r.usuario_id
 LEFT JOIN pedidos p ON r.usuario_id IN (p.repartidor_recoge_id, p.repartidor_entrega_id)
@@ -903,6 +947,6 @@ END $$;
 
 -- Versión del esquema: actualizar.sh aplica las migraciones de db/migraciones/ que falten
 CREATE TABLE esquema_version (version int PRIMARY KEY, aplicada timestamptz NOT NULL DEFAULT now());
-INSERT INTO esquema_version (version) VALUES (2);
+INSERT INTO esquema_version (version) VALUES (3);
 
 COMMIT;
