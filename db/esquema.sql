@@ -407,6 +407,18 @@ CREATE TABLE pedido_eventos (
 );
 CREATE INDEX pedido_eventos_idx ON pedido_eventos (pedido_id, ocurrido);
 
+-- Prueba de entrega: tres fotos (lugar, quien recibe, pago) y cómo pagó. Sin ellas no se marca entregado (lo exige la API).
+CREATE TYPE metodo_pago AS ENUM ('efectivo', 'virtual', 'ya_pagado');
+CREATE TABLE entrega_pruebas (
+  pedido_id     uuid PRIMARY KEY REFERENCES pedidos(id) ON DELETE CASCADE,
+  repartidor_id uuid NOT NULL REFERENCES usuarios(id),      -- quien tomó las fotos
+  foto_lugar    text,                                       -- archivo en /srv/loentrego/fotos (AAAA-MM/…jpg)
+  foto_persona  text,
+  foto_pago     text,                                       -- vacío si el pedido ya estaba pagado
+  metodo_pago   metodo_pago,                                -- se fija al confirmar la entrega
+  actualizado   timestamptz NOT NULL DEFAULT now()
+);
+
 -- Evidencia: foto de la entrega o, si no se pudo entregar, de la fachada. Sin firmas.
 -- Son los únicos archivos que maneja LoEntrego por ahora.
 -- La imagen vive en el almacenamiento de objetos; aquí va su ficha.
@@ -947,6 +959,6 @@ END $$;
 
 -- Versión del esquema: actualizar.sh aplica las migraciones de db/migraciones/ que falten
 CREATE TABLE esquema_version (version int PRIMARY KEY, aplicada timestamptz NOT NULL DEFAULT now());
-INSERT INTO esquema_version (version) VALUES (3);
+INSERT INTO esquema_version (version) VALUES (4);
 
 COMMIT;

@@ -63,7 +63,9 @@ fi
 ln -sfn "$R/backend/api" "$R/api"
 # La API prende/apaga el mantenimiento desde el panel de sistema: necesita escribir en esa carpeta
 usermod -aG despliegue "$APP_USER"
-mkdir -p "$R/respaldos" "$R/logs" && chown "$APP_USER":"$APP_USER" "$R/respaldos" "$R/logs"
+mkdir -p "$R/respaldos" "$R/logs" "$R/fotos" && chown "$APP_USER":"$APP_USER" "$R/respaldos" "$R/logs" "$R/fotos"
+# Fotos de las entregas (lugar, quien recibe, pago): datos personales, solo las lee la API
+chmod 700 "$R/fotos"
 # Respaldos y archivo tienen datos personales y hashes de claves: solo los lee el usuario de la app (y root)
 chmod 700 "$R/respaldos"; find "$R/respaldos" -type f -exec chmod 600 {} +
 [ -d "$R/archivo" ] && { chmod 700 "$R/archivo"; find "$R/archivo" -type f -exec chmod 600 {} +; }
