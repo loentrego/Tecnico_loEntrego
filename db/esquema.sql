@@ -315,6 +315,7 @@ CREATE TABLE pedidos (
   tarifa                 numeric(12,2) NOT NULL CHECK (tarifa >= 0), -- envío congelado al crear
   estado                 estado_pedido NOT NULL DEFAULT 'por_recoger', -- solo avanza en orden (lo valida la base); quién y cuándo: auditoria
   creado                 timestamptz NOT NULL DEFAULT now(),     -- se entrega en la jornada siguiente (lo de hoy hasta las 2:00 a. m., mañana)
+  fecha_entrega date,                                         -- la elige el comercio; vacía = la jornada siguiente a la creación
   en_camino_en           timestamptz,                            -- cuando salió a reparto desde la bodega (lo pone la base; para el tiempo de entrega)
   recogido_en            timestamptz,                            -- cuando el comercio se lo entregó al repartidor
   en_bodega_en           timestamptz,                            -- la última vez que entró a la bodega
@@ -959,6 +960,6 @@ END $$;
 
 -- Versión del esquema: actualizar.sh aplica las migraciones de db/migraciones/ que falten
 CREATE TABLE esquema_version (version int PRIMARY KEY, aplicada timestamptz NOT NULL DEFAULT now());
-INSERT INTO esquema_version (version) VALUES (4);
+INSERT INTO esquema_version (version) VALUES (5);
 
 COMMIT;
