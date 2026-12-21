@@ -63,6 +63,7 @@ CREATE TYPE sitio AS ENUM ('web', 'app', 'admin');   -- los sitios que se pueden
 --  Utilidades
 -- =====================================================================
 -- Día en Bogotá de una fecha y hora (no depende de la zona horaria del servidor)
+-- (Solo se conserva por compatibilidad: todo lo del día se mide con jornada_de)
 CREATE FUNCTION dia_de(t timestamptz) RETURNS date LANGUAGE sql IMMUTABLE AS $$ SELECT (t AT TIME ZONE 'America/Bogota')::date $$;
 -- Jornada de trabajo: va de las 2:00 a. m. a las 2:00 a. m. del día siguiente (hora de Bogotá).
 -- Lo que pasa a la 1:30 a. m. del martes es de la jornada del lunes. Igual que el cierre de sesiones.
@@ -333,7 +334,7 @@ CREATE TABLE pedidos (
   CONSTRAINT pedidos_entrega_check CHECK (estado NOT IN ('en_reparto', 'devolucion', 'entregado') OR repartidor_entrega_id IS NOT NULL)   -- no sale a reparto sin quién lo entregue
 );
 CREATE INDEX pedidos_comercio_idx   ON pedidos (comercio_id, creado DESC);
-CREATE INDEX pedidos_comercio_dia_idx ON pedidos (comercio_id, dia_de(creado));
+CREATE INDEX pedidos_comercio_jornada_idx ON pedidos (comercio_id, jornada_de(creado));
 CREATE INDEX pedidos_recoge_idx     ON pedidos (repartidor_recoge_id, estado);
 CREATE INDEX pedidos_entrega_idx    ON pedidos (repartidor_entrega_id, estado);
 CREATE INDEX pedidos_por_liq_com_idx ON pedidos (comercio_id) WHERE NOT liquidado_comercio AND estado = 'entregado';
@@ -341,7 +342,7 @@ CREATE INDEX pedidos_jornada_idx     ON pedidos (jornada_de(cerrado_en)) WHERE e
 CREATE INDEX pedidos_activos_idx    ON pedidos (estado) WHERE estado NOT IN ('entregado', 'no_entregado', 'cancelado');
 CREATE INDEX pedidos_upz_idx        ON pedidos (upz_id, creado);
 CREATE INDEX pedidos_localidad_idx  ON pedidos (localidad_id, creado);
-CREATE INDEX pedidos_dia_idx        ON pedidos (dia_de(creado));
+CREATE INDEX pedidos_jornada_creado_idx ON pedidos (jornada_de(creado));
 
 -- Un pedido solo se borra mientras está por recoger; desde que sale en camino ya no
 CREATE FUNCTION pedido_borrar() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -781,7 +782,7 @@ CREATE TRIGGER t_pedidos_estado BEFORE UPDATE OF estado ON pedidos FOR EACH ROW 
 
 -- Resumen por día
 CREATE VIEW v_resumen_diario AS
-SELECT dia_de(creado) AS dia,
+SELECT jornada_de(creado) AS dia,
        count(*)                                         AS pedidos,
        count(*) FILTER (WHERE estado = 'entregado')     AS entregados,
        count(*) FILTER (WHERE estado = 'no_entregado')  AS no_entregados,
@@ -790,7 +791,7 @@ SELECT dia_de(creado) AS dia,
        sum(cobro) FILTER (WHERE estado = 'entregado')   AS recaudo,
        sum(tarifa) FILTER (WHERE estado = 'entregado')  AS ingresos_envio
 FROM pedidos
-GROUP BY dia_de(creado);
+GROUP BY jornada_de(creado);
 
 -- Por repartidor
 CREATE VIEW v_repartidores AS
@@ -823,14 +824,14 @@ GROUP BY c.id, u.nombre, u.estado, a.nombre, l.nombre;
 -- que el promedio; muy por encima es señal de repartir distinto o sumar un repartidor.
 CREATE VIEW v_carga_repartidores AS
 WITH dias AS (
-  SELECT r.id AS repartidor_id, dia_de(p.creado) AS dia, count(DISTINCT p.id) AS n   -- recoger y entregar cuentan como carga
+  SELECT r.id AS repartidor_id, jornada_de(p.creado) AS dia, count(DISTINCT p.id) AS n   -- recoger y entregar cuentan como carga
   FROM pedidos p
   CROSS JOIN LATERAL (VALUES (p.repartidor_recoge_id), (p.repartidor_entrega_id)) r(id)
-  WHERE r.id IS NOT NULL AND dia_de(p.creado) > dia_de(now()) - 30
+  WHERE r.id IS NOT NULL AND jornada_de(p.creado) > jornada_de(now()) - 30
   GROUP BY 1, 2
 ), prom AS (
   SELECT repartidor_id, avg(n) AS promedio,
-         sum(n) FILTER (WHERE dia = dia_de(now())) AS hoy
+         sum(n) FILTER (WHERE dia = jornada_de(now())) AS hoy
   FROM dias GROUP BY 1
 )
 SELECT r.usuario_id AS repartidor_id, u.nombre,
@@ -875,11 +876,11 @@ GROUP BY p.comercio_id, u.nombre, jornada_de(p.cerrado_en);
 -- =====================================================================
 CREATE VIEW periodos AS
 SELECT * FROM (VALUES
-  ('dia',       1, dia_de(now())),
-  ('semana',    2, date_trunc('week',  dia_de(now()))::date),          -- desde el lunes
-  ('mes',       3, date_trunc('month', dia_de(now()))::date),          -- desde el día 1
-  ('6m',        4, (dia_de(now()) - interval '6 months')::date),       -- últimos 6 meses
-  ('anio',      5, date_trunc('year',  dia_de(now()))::date),          -- desde el 1 de enero
+  ('dia',       1, jornada_de(now())),                -- la jornada de hoy (2:00 a. m. a 2:00 a. m.)
+  ('semana',    2, jornada_de(now()) - 6),            -- las últimas 7 jornadas, contando hoy (igual que la API)
+  ('mes',       3, jornada_de(now()) - 29),           -- las últimas 30
+  ('6m',        4, jornada_de(now()) - 181),          -- las últimas 182
+  ('anio',      5, jornada_de(now()) - 364),          -- las últimas 365
   ('historico', 6, '-infinity'::date)
 ) AS t (periodo, orden, desde);
 
@@ -896,7 +897,7 @@ SELECT p.comercio_id, pe.periodo, pe.orden,
        coalesce(sum(p.tarifa) FILTER (WHERE p.estado = 'entregado'), 0) AS tarifas,
        round(avg(extract(epoch FROM p.cerrado_en - p.en_camino_en) / 60) FILTER (WHERE p.estado = 'entregado')) AS minutos_promedio
 FROM periodos pe
-JOIN pedidos p ON dia_de(p.creado) >= pe.desde
+JOIN pedidos p ON jornada_de(p.creado) >= pe.desde
 GROUP BY p.comercio_id, pe.periodo, pe.orden;
 
 -- Métricas de cada repartidor por periodo, por ahora solo de entrega (los pedidos que le tocaba entregar)
@@ -910,7 +911,7 @@ SELECT p.repartidor_entrega_id AS repartidor_id, pe.periodo, pe.orden,
        coalesce(sum(p.cobro) FILTER (WHERE p.estado = 'entregado'), 0) AS cobrado,
        round(avg(extract(epoch FROM p.cerrado_en - p.en_camino_en) / 60) FILTER (WHERE p.estado = 'entregado')) AS minutos_promedio
 FROM periodos pe
-JOIN pedidos p ON dia_de(p.creado) >= pe.desde AND p.repartidor_entrega_id IS NOT NULL
+JOIN pedidos p ON jornada_de(p.creado) >= pe.desde AND p.repartidor_entrega_id IS NOT NULL
 GROUP BY p.repartidor_entrega_id, pe.periodo, pe.orden;
 
 -- =====================================================================
@@ -1068,6 +1069,6 @@ CREATE TRIGGER t_solicitudes_auditar AFTER INSERT OR UPDATE OR DELETE ON solicit
 
 
 CREATE TABLE esquema_version (version int PRIMARY KEY, aplicada timestamptz NOT NULL DEFAULT now());
-INSERT INTO esquema_version (version) VALUES (6);
+INSERT INTO esquema_version (version) VALUES (7);
 
 COMMIT;
