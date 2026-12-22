@@ -144,6 +144,10 @@ PY
 fi
 # La web lee datos públicos en cada visita: el límite de "formularios" (5 por minuto) era muy corto para eso
 sed -i 's/limit_req zone=formularios burst=10 nodelay;/limit_req zone=api burst=20 nodelay;/' "$SITIO"
+if ! grep -q 'HTML: revalidar siempre' "$SITIO"; then
+  sed -i '/^  location \/ {$/a\    expires -1;   # HTML: revalidar siempre' "$SITIO"
+  echo "  HTML sin caché vieja en los sitios"
+fi
 if nginx -t 2>/dev/null; then systemctl reload nginx; echo "  Nginx recargado."
 else aviso "Nginx no aceptó el cambio: vuelvo al archivo anterior."; cp -a /root/nginx-loentrego.antes "$SITIO"; nginx -t; fi
 
