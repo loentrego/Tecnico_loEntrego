@@ -272,7 +272,10 @@ CREATE TABLE comercios (
   -- Lo que escribe la persona
   tipo       tipo_comercio NOT NULL DEFAULT 'comercio',
   direccion  text NOT NULL CHECK (char_length(direccion) BETWEEN 5 AND 120),
-  detalle    text CHECK (char_length(detalle) <= 200)    -- local, bodega, piso, a quién preguntar
+  detalle    text CHECK (char_length(detalle) <= 200),   -- local, bodega, piso, a quién preguntar
+  -- Cómo imprime sus guías (Mi cuenta → Guías e impresión)
+  guia_version  text     NOT NULL DEFAULT 'tinta' CHECK (guia_version IN ('tinta', 'color')),   -- tinta = blanco y negro
+  guia_columnas smallint NOT NULL DEFAULT 2       CHECK (guia_columnas IN (1, 2))             -- 1 = térmica 100×50, una por página; 2 = hoja carta
 );   -- nombre comercial, celular, correo y fechas: en usuarios
 CREATE TRIGGER t_comercios_rol BEFORE INSERT OR UPDATE ON comercios FOR EACH ROW EXECUTE FUNCTION rol_validar('id', 'comercio');
 CREATE TRIGGER t_comercios_admin BEFORE INSERT OR UPDATE OF admin_id ON comercios FOR EACH ROW EXECUTE FUNCTION rol_validar('admin_id', 'admin');
@@ -1069,6 +1072,6 @@ CREATE TRIGGER t_solicitudes_auditar AFTER INSERT OR UPDATE OR DELETE ON solicit
 
 
 CREATE TABLE esquema_version (version int PRIMARY KEY, aplicada timestamptz NOT NULL DEFAULT now());
-INSERT INTO esquema_version (version) VALUES (7);
+INSERT INTO esquema_version (version) VALUES (8);
 
 COMMIT;
