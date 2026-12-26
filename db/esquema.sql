@@ -421,6 +421,7 @@ CREATE TABLE entrega_pruebas (
   foto_persona  text,
   foto_pago     text,                                       -- vacío si el pedido ya estaba pagado
   metodo_pago   metodo_pago,                                -- se fija al confirmar la entrega
+  efectivo_recibido numeric(12, 2) CHECK (efectivo_recibido >= 0),   -- si pagó en efectivo: lo que le dio el cliente (vuelto = esto − cobro)
   actualizado   timestamptz NOT NULL DEFAULT now()
 );
 
@@ -1107,6 +1108,6 @@ CREATE TRIGGER t_solicitudes_auditar AFTER INSERT OR UPDATE OR DELETE ON solicit
 
 
 CREATE TABLE esquema_version (version int PRIMARY KEY, aplicada timestamptz NOT NULL DEFAULT now());
-INSERT INTO esquema_version (version) VALUES (9);
+INSERT INTO esquema_version (version) VALUES (10);
 
 COMMIT;
