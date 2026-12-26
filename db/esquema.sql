@@ -13,7 +13,8 @@
 --    · Llaves: uuid (gen_random_uuid); áreas con número (identity); territorios con texto; logs con bigint.
 --    · Dinero en pesos colombianos como decimal: numeric(12,2) (hasta $9.999 millones, con centavos)
 --    · Fechas con zona horaria (timestamptz). La operación es en America/Bogota.
---    · Contornos WGS84 (SRID 4326) como geometry. No se guarda ningún punto ni coordenada.
+--    · Contornos WGS84 (SRID 4326) como geometry. No se guardan coordenadas de clientes; la de cada comercio (punto de
+--      recogida) se guarda máximo 30 días en ubicacion_comercio para armar recorridos, y luego se vuelve a consultar.
 --    · Cada tabla guarda cuándo se creó (creado). En usuarios, comercios, repartidores, pedidos,
 --      áreas, lo que se edita o se borra lo registra auditoria sola (quién, cuándo, antes y después).
 --    · El historial (auditoria, intentos de ingreso, sesiones y enlaces vencidos) se descarga cada mes
@@ -277,6 +278,17 @@ CREATE TABLE comercios (
   guia_version  text     NOT NULL DEFAULT 'tinta' CHECK (guia_version IN ('tinta', 'color')),   -- tinta = blanco y negro
   guia_columnas smallint NOT NULL DEFAULT 2       CHECK (guia_columnas IN (1, 2))             -- 1 = térmica 100×50, una por página; 2 = hoja carta
 );   -- nombre comercial, celular, correo y fechas: en usuarios
+
+-- Punto de recogida de cada comercio, máximo 30 días (lo que permite Google); luego se borra y se vuelve a consultar.
+-- Lo usa la asignación de recogidas para medir distancias reales. Los clientes no tienen coordenadas guardadas.
+CREATE TABLE ubicacion_comercio (
+  comercio_id uuid PRIMARY KEY REFERENCES comercios(id) ON DELETE CASCADE,
+  direccion   text NOT NULL,                                      -- la dirección que se ubicó (si cambia, se vuelve a ubicar)
+  lat         double precision NOT NULL CHECK (lat BETWEEN -90 AND 90),
+  lon         double precision NOT NULL CHECK (lon BETWEEN -180 AND 180),
+  guardado    timestamptz NOT NULL DEFAULT now()                  -- se borra a los 30 días
+);
+CREATE INDEX ubicacion_comercio_guardado_idx ON ubicacion_comercio (guardado);
 CREATE TRIGGER t_comercios_rol BEFORE INSERT OR UPDATE ON comercios FOR EACH ROW EXECUTE FUNCTION rol_validar('id', 'comercio');
 CREATE TRIGGER t_comercios_admin BEFORE INSERT OR UPDATE OF admin_id ON comercios FOR EACH ROW EXECUTE FUNCTION rol_validar('admin_id', 'admin');
 CREATE INDEX comercios_admin_idx ON comercios (admin_id);
@@ -1109,6 +1121,6 @@ CREATE TRIGGER t_solicitudes_auditar AFTER INSERT OR UPDATE OR DELETE ON solicit
 
 
 CREATE TABLE esquema_version (version int PRIMARY KEY, aplicada timestamptz NOT NULL DEFAULT now());
-INSERT INTO esquema_version (version) VALUES (11);
+INSERT INTO esquema_version (version) VALUES (12);
 
 COMMIT;
