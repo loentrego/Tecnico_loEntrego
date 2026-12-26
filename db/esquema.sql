@@ -969,6 +969,7 @@ CREATE TABLE IF NOT EXISTS equipo_dia (
   jornada        date NOT NULL,
   repartidor_id  uuid NOT NULL REFERENCES usuarios(id),
   zonas          text[] NOT NULL DEFAULT '{}' CHECK (cardinality(zonas) <= 40),   -- ids de territorios preferidos; vacío = cualquiera
+  max_paquetes   int CHECK (max_paquetes BETWEEN 1 AND 500),                        -- tope propio de paquetes ese día; vacío = sin tope propio
   creado_por     uuid REFERENCES usuarios(id),
   creado         timestamptz NOT NULL DEFAULT now(),
   UNIQUE (jornada, repartidor_id)
@@ -977,8 +978,8 @@ CREATE INDEX IF NOT EXISTS equipo_dia_jornada_idx ON equipo_dia (jornada);
 
 CREATE TABLE IF NOT EXISTS reglas_asignacion (
   id              smallint PRIMARY KEY DEFAULT 1 CHECK (id = 1),          -- una sola fila
-  max_pedidos     int      NOT NULL DEFAULT 40 CHECK (max_pedidos BETWEEN 1 AND 500),     -- tope de pedidos por repartidor
-  max_comercios   int      NOT NULL DEFAULT 12 CHECK (max_comercios BETWEEN 1 AND 100),   -- tope de paradas (comercios) por repartidor
+  max_pedidos     int      DEFAULT 40 CHECK (max_pedidos BETWEEN 1 AND 500),     -- tope de pedidos por repartidor (vacío = sin límite)
+  max_comercios   int      DEFAULT 12 CHECK (max_comercios BETWEEN 1 AND 100),   -- tope de paradas (comercios) por repartidor (vacío = sin límite)
   solo_su_zona    boolean  NOT NULL DEFAULT false,   -- si un repartidor tiene zonas, no recibe recogidas fuera de ellas
   peso_zona       smallint NOT NULL DEFAULT 4 CHECK (peso_zona BETWEEN 0 AND 5),        -- que caiga en sus zonas
   peso_historial  smallint NOT NULL DEFAULT 3 CHECK (peso_historial BETWEEN 0 AND 5),   -- que ya conozca el comercio o la zona (30 días)
@@ -1108,6 +1109,6 @@ CREATE TRIGGER t_solicitudes_auditar AFTER INSERT OR UPDATE OR DELETE ON solicit
 
 
 CREATE TABLE esquema_version (version int PRIMARY KEY, aplicada timestamptz NOT NULL DEFAULT now());
-INSERT INTO esquema_version (version) VALUES (10);
+INSERT INTO esquema_version (version) VALUES (11);
 
 COMMIT;
